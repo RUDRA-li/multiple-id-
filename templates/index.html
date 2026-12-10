@@ -2,433 +2,599 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#10131c">
+  <title>Group Locker</title>
 
-    <title>Group Locker</title>
+  <style>
+    :root {
+      --bg: #10131c;
+      --panel: #191e2b;
+      --panel2: #202738;
+      --border: #30394d;
+      --text: #f3f5fa;
+      --muted: #9ba7bd;
+      --accent: #8b7cff;
+      --green: #35c98b;
+      --red: #ff6578;
+      --yellow: #ffc56b;
+    }
 
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='style.css') }}">
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Arial, sans-serif;
+    }
+
+    header {
+      padding: 22px 5%;
+      background: #171c29;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 15px;
+      flex-wrap: wrap;
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 25px;
+    }
+
+    header p {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    main {
+      max-width: 1200px;
+      margin: auto;
+      padding: 25px 18px 50px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 20px;
+      min-width: 0;
+    }
+
+    .panel.full {
+      grid-column: 1 / -1;
+    }
+
+    h2 {
+      margin: 0 0 17px;
+      font-size: 18px;
+    }
+
+    h3 {
+      font-size: 14px;
+      margin: 18px 0 10px;
+    }
+
+    label {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      margin: 13px 0 6px;
+    }
+
+    input,
+    select,
+    textarea {
+      display: block;
+      width: 100%;
+      background: #111725;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 12px;
+      color: var(--text);
+      font: inherit;
+      outline: none;
+    }
+
+    input:focus,
+    select:focus,
+    textarea:focus {
+      border-color: var(--accent);
+    }
+
+    textarea {
+      min-height: 130px;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    button {
+      background: var(--accent);
+      color: white;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 15px;
+      margin-top: 13px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+
+    button:hover {
+      filter: brightness(1.12);
+    }
+
+    button:disabled {
+      opacity: .45;
+      cursor: not-allowed;
+    }
+
+    button.secondary {
+      background: #354158;
+    }
+
+    button.danger {
+      background: #9c3449;
+    }
+
+    button.success {
+      background: #197b59;
+    }
+
+    .row {
+      display: flex;
+      gap: 10px;
+      align-items: end;
+    }
+
+    .row > * {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .status {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 10px;
+      min-height: 17px;
+      overflow-wrap: anywhere;
+    }
+
+    .status.success,
+    .status-connected {
+      color: var(--green);
+    }
+
+    .status.error,
+    .status-disconnected {
+      color: var(--red);
+    }
+
+    .status-connected,
+    .status-disconnected {
+      display: block;
+      font-size: 11px;
+      margin-top: 7px;
+    }
+
+    .session-card,
+    .group-card {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 9px;
+      overflow-wrap: anywhere;
+    }
+
+    .session-card button,
+    .group-card button {
+      margin: 0;
+      flex-shrink: 0;
+    }
+
+    .group-card.selected {
+      border-color: var(--accent);
+    }
+
+    .group-card span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 5px;
+    }
+
+    .preview,
+    .logs {
+      background: #0c111c;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 55px;
+      max-height: 230px;
+      overflow-y: auto;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+      line-height: 1.7;
+      color: #d5dced;
+    }
+
+    .logs {
+      min-height: 180px;
+      max-height: 350px;
+      font-family: Consolas, monospace;
+    }
+
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 17px;
+    }
+
+    .stat {
+      padding: 14px;
+      background: var(--panel2);
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+
+    .stat small {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .stat strong {
+      display: block;
+      margin-top: 7px;
+      font-size: 16px;
+    }
+
+    .hint {
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.6;
+      margin-top: 9px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .actions button {
+      margin-top: 10px;
+    }
+
+    @media (max-width: 750px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+
+      .panel.full {
+        grid-column: auto;
+      }
+
+      .row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+      }
+
+      .stat-row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 </head>
 
 <body>
 
-<div class="app-container">
+<header>
+  <div>
+    <h1>Group Locker</h1>
+    <p>Instagram group management dashboard</p>
+  </div>
 
-    <!-- HEADER -->
-    <header class="app-header">
-        <div class="brand">
-            <div class="brand-icon">GL</div>
-            <div>
-                <h1>GROUP LOCKER</h1>
-                <p>Multi-Session Group Manager</p>
-            </div>
+  <div class="status" id="accountStatus">
+    Not connected
+  </div>
+</header>
+
+<main>
+
+  <div class="stat-row">
+    <div class="stat">
+      <small>ACCOUNT STATUS</small>
+      <strong id="loginStatus">DISCONNECTED</strong>
+    </div>
+
+    <div class="stat">
+      <small>NAME MONITOR</small>
+      <strong id="monitorStatus">STOPPED</strong>
+    </div>
+
+    <div class="stat">
+      <small>CURRENT GROUP NAME</small>
+      <strong id="currentName">—</strong>
+    </div>
+  </div>
+
+  <div class="grid">
+
+    <!-- INSTAGRAM SESSIONS -->
+    <section class="panel">
+      <h2>Instagram Sessions</h2>
+
+      <label for="sessionName">Account name</label>
+      <input
+        id="sessionName"
+        type="text"
+        placeholder="Example: Account 1"
+      >
+
+      <label for="sessionId">Instagram session ID</label>
+      <input
+        id="sessionId"
+        type="password"
+        autocomplete="off"
+        placeholder="Paste session ID"
+      >
+
+      <button id="addSessionBtn">
+        Add & Connect Account
+      </button>
+
+      <div class="status" id="sessionStatus"></div>
+
+      <h3>Saved Accounts</h3>
+      <div id="sessionList">
+        No Instagram accounts added yet.
+      </div>
+
+      <div class="actions">
+        <button id="logoutBtn" class="secondary">
+          Disconnect Active Account
+        </button>
+      </div>
+
+      <p class="hint">
+        Keep session IDs private. Removing an account from this
+        dashboard does not necessarily log it out of Instagram.
+      </p>
+    </section>
+
+    <!-- GROUP CONFIGURATION -->
+    <section class="panel">
+      <h2>Group Manager</h2>
+
+      <label for="selectedGroup">Select group</label>
+      <select id="selectedGroup">
+        <option value="">No groups added</option>
+      </select>
+
+      <label for="groupName">Group display name</label>
+      <input
+        id="groupName"
+        type="text"
+        placeholder="Friends Group"
+      >
+
+      <label for="groupSession">Instagram account</label>
+      <select id="groupSession">
+        <option value="">Select Instagram account</option>
+      </select>
+
+      <label for="threadId">Instagram Thread ID</label>
+      <input
+        id="threadId"
+        type="text"
+        inputmode="numeric"
+        placeholder="503820158"
+      >
+
+      <label for="lockedName">Locked group name</label>
+      <input
+        id="lockedName"
+        type="text"
+        placeholder="Welcome Group"
+      >
+
+      <div class="row">
+        <div>
+          <label for="minNameInterval">
+            Minimum name-check interval (seconds)
+          </label>
+          <input
+            id="minNameInterval"
+            type="number"
+            min="1"
+            max="300"
+            value="15"
+          >
         </div>
 
-        <div class="header-status">
-            <span class="status-dot"></span>
-            <span>Dashboard</span>
+        <div>
+          <label for="maxNameInterval">
+            Maximum name-check interval (seconds)
+          </label>
+          <input
+            id="maxNameInterval"
+            type="number"
+            min="1"
+            max="300"
+            value="20"
+          >
         </div>
-    </header>
-
-
-    <!-- MAIN CONTENT -->
-    <main class="dashboard-grid">
-
-        <!-- SESSION MANAGEMENT -->
-        <section class="panel session-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">01</span>
-                    <h2>Instagram Sessions</h2>
-                    <p>Connect and manage multiple accounts.</p>
-                </div>
-            </div>
-
-            <div class="form-group">
-                <label for="sessionName">Account Name</label>
-                <input
-                    type="text"
-                    id="sessionName"
-                    placeholder="Example: Account 1"
-                >
-            </div>
-
-            <div class="form-group">
-                <label for="sessionId">Instagram Session ID</label>
-                <input
-                    type="password"
-                    id="sessionId"
-                    placeholder="Enter your session ID"
-                    autocomplete="off"
-                >
-            </div>
-
-            <button
-                type="button"
-                id="addSessionBtn"
-                class="btn btn-primary">
-                + Connect Session
-            </button>
-
-            <div id="sessionStatus" class="status-message"></div>
-
-            <div class="subsection">
-                <h3>Connected Accounts</h3>
-                <div id="sessionList" class="session-list">
-                    <p class="empty-state">Loading sessions...</p>
-                </div>
-            </div>
-
-        </section>
-
-
-        <!-- GROUP MANAGEMENT -->
-        <section class="panel group-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">02</span>
-                    <h2>Group Configuration</h2>
-                    <p>Create separate group settings for each account.</p>
-                </div>
-            </div>
-
-            <div class="form-group">
-                <label for="groupSession">Instagram Session</label>
-                <select id="groupSession">
-                    <option value="">Select Instagram session</option>
-                </select>
-            </div>
-
-            <div class="form-group">
-                <label for="threadId">Group Thread ID</label>
-                <input
-                    type="text"
-                    id="threadId"
-                    placeholder="Enter group Thread ID"
-                >
-            </div>
-
-            <div class="form-group">
-                <label for="lockedName">Locked Group Name</label>
-                <input
-                    type="text"
-                    id="lockedName"
-                    placeholder="Enter the group name"
-                >
-            </div>
-
-            <div class="form-row">
-                <div class="form-group">
-                    <label for="minNameInterval">
-                        Minimum Check Delay (seconds)
-                    </label>
-                    <input
-                        type="number"
-                        id="minNameInterval"
-                        value="10"
-                        min="5"
-                    >
-                </div>
-
-                <div class="form-group">
-                    <label for="maxNameInterval">
-                        Maximum Check Delay (seconds)
-                    </label>
-                    <input
-                        type="number"
-                        id="maxNameInterval"
-                        value="20"
-                        min="5"
-                    >
-                </div>
-            </div>
-
-            <button
-                type="button"
-                id="addGroupBtn"
-                class="btn btn-primary">
-                + Add Group
-            </button>
-
-            <button
-                type="button"
-                id="saveConfigBtn"
-                class="btn btn-secondary">
-                Save Group Settings
-            </button>
-
-            <div id="groupStatus" class="status-message"></div>
-
-            <div class="subsection">
-                <h3>Configured Groups</h3>
-
-                <div id="groupList" class="group-list">
-                    <p class="empty-state">No groups configured.</p>
-                </div>
-            </div>
-
-        </section>
-
-
-        <!-- GROUP SELECTOR -->
-        <section class="panel selector-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">03</span>
-                    <h2>Active Group</h2>
-                    <p>Select which group's settings to edit.</p>
-                </div>
-            </div>
-
-            <div class="form-group">
-                <label for="selectedGroup">Choose Group</label>
-
-                <select id="selectedGroup">
-                    <option value="">Select a group</option>
-                </select>
-            </div>
-
-            <div class="info-card">
-                <span class="info-label">Current Group Name</span>
-                <strong id="currentName">Not checked yet</strong>
-            </div>
-
-        </section>
-
-
-        <!-- MESSAGE PLANNER -->
-        <section class="panel planner-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">04</span>
-                    <h2>Message Planner</h2>
-                    <p>Messages are saved separately for each group.</p>
-                </div>
-            </div>
-
-            <div class="form-group">
-                <label for="messages">Messages</label>
-
-                <textarea
-                    id="messages"
-                    rows="7"
-                    placeholder="Hello everyone!&#10;How are you all?&#10;Good morning!&#10;Have a great day!"
-                ></textarea>
-
-                <small>Enter one message per line.</small>
-            </div>
-
-            <div class="form-group">
-                <label for="messageType">Message Order</label>
-
-                <select id="messageType">
-                    <option value="sequential">Sequential</option>
-                    <option value="random">Random</option>
-                </select>
-            </div>
-
-            <div class="form-row">
-                <div class="form-group">
-                    <label for="minDelay">Minimum Delay (seconds)</label>
-                    <input
-                        type="number"
-                        id="minDelay"
-                        value="5"
-                        min="1"
-                    >
-                </div>
-
-                <div class="form-group">
-                    <label for="maxDelay">Maximum Delay (seconds)</label>
-                    <input
-                        type="number"
-                        id="maxDelay"
-                        value="10"
-                        min="1"
-                    >
-                </div>
-            </div>
-
-            <div class="button-row">
-                <button
-                    type="button"
-                    id="previewBtn"
-                    class="btn btn-secondary">
-                    Preview
-                </button>
-
-                <button
-                    type="button"
-                    id="copyBtn"
-                    class="btn btn-secondary">
-                    Copy Messages
-                </button>
-            </div>
-
-            <div class="preview-box">
-                <h3>Message Preview</h3>
-                <div id="messagePreview">
-                    No messages entered.
-                </div>
-            </div>
-
-            <button
-                type="button"
-                id="savePlannerBtn"
-                class="btn btn-primary">
-                Save Message Planner
-            </button>
-
-            <div id="plannerStatus" class="status-message"></div>
-
-        </section>
-
-
-        <!-- MESSAGE SENDER -->
-        <section class="panel sender-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">05</span>
-                    <h2>Message Sender</h2>
-                    <p>Review and confirm each message batch.</p>
-                </div>
-            </div>
-
-            <div class="preview-box">
-                <h3>Batch Preview</h3>
-                <div id="sendBatchPreview">
-                    No messages available.
-                </div>
-            </div>
-
-            <div class="notice">
-                Each manually confirmed batch can contain up to five messages.
-                Check the selected account and group before sending.
-            </div>
-
-            <div class="button-row">
-                <button
-                    type="button"
-                    id="sendBatchBtn"
-                    class="btn btn-primary">
-                    Send Confirmed Batch
-                </button>
-
-                <button
-                    type="button"
-                    id="stopSenderBtn"
-                    class="btn btn-danger">
-                    Stop Sender
-                </button>
-            </div>
-
-            <div class="status-line">
-                <span>Sender Status</span>
-                <strong id="senderStatus">Stopped</strong>
-            </div>
-
-        </section>
-
-
-        <!-- GROUP NAME MONITOR -->
-        <section class="panel monitor-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">06</span>
-                    <h2>Group Name Monitor</h2>
-                    <p>Monitor the selected group's locked name.</p>
-                </div>
-            </div>
-
-            <div class="status-line">
-                <span>Monitor Status</span>
-                <strong id="monitorStatus">Stopped</strong>
-            </div>
-
-            <div class="button-row">
-                <button
-                    type="button"
-                    id="startBtn"
-                    class="btn btn-primary">
-                    Start Monitoring
-                </button>
-
-                <button
-                    type="button"
-                    id="stopBtn"
-                    class="btn btn-danger">
-                    Stop Monitoring
-                </button>
-            </div>
-
-            <div id="monitorMessage" class="status-message"></div>
-
-        </section>
-
-
-        <!-- ACCOUNT STATUS -->
-        <section class="panel account-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">07</span>
-                    <h2>Account Status</h2>
-                    <p>Currently selected account information.</p>
-                </div>
-            </div>
-
-            <div class="info-card">
-                <span class="info-label">Active Session ID</span>
-                <strong id="accountStatus">No active session</strong>
-            </div>
-
-        </section>
-
-
-        <!-- LIVE LOGS -->
-        <section class="panel logs-panel">
-
-            <div class="panel-heading">
-                <div>
-                    <span class="section-number">08</span>
-                    <h2>Live Activity Logs</h2>
-                    <p>View session, group, sender and monitor activity.</p>
-                </div>
-
-                <button
-                    type="button"
-                    id="clearLogsBtn"
-                    class="btn btn-secondary btn-small">
-                    Clear Logs
-                </button>
-            </div>
-
-            <div id="liveLogs" class="live-logs">
-                <p class="empty-state">Waiting for activity...</p>
-            </div>
-
-        </section>
-
-    </main>
-
-
-    <!-- FOOTER -->
-    <footer class="app-footer">
-        <p>GROUP LOCKER</p>
-        <span>Multi-Session Dashboard</span>
-    </footer>
-
-</div>
-
-
-<script src="{{ url_for('static', filename='app.js') }}"></script>
+      </div>
+
+      <div class="actions">
+        <button id="addGroupBtn">Add Group</button>
+        <button id="saveConfigBtn" class="success">
+          Save Group
+        </button>
+        <button id="deleteGroupBtn" class="danger">
+          Delete Group
+        </button>
+      </div>
+
+      <div class="status" id="groupStatus"></div>
+
+      <h3>Configured Groups</h3>
+      <div id="groupList">
+        No groups configured yet.
+      </div>
+    </section>
+
+    <!-- MESSAGE PLANNER -->
+    <section class="panel full">
+      <h2>Group Messages</h2>
+
+      <label for="messages">
+        Messages (one message per line)
+      </label>
+
+      <textarea
+        id="messages"
+        placeholder="Hello everyone!&#10;How are you all?&#10;Good morning!&#10;Have a great day!"
+      ></textarea>
+
+      <div class="row">
+        <div>
+          <label for="messageType">Message order</label>
+          <select id="messageType">
+            <option value="sequential">Sequential</option>
+            <option value="random">Random</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="minDelay">
+            Minimum delay (seconds)
+          </label>
+          <input
+            id="minDelay"
+            type="number"
+            min="1"
+            value="5"
+          >
+        </div>
+
+        <div>
+          <label for="maxDelay">
+            Maximum delay (seconds)
+          </label>
+          <input
+            id="maxDelay"
+            type="number"
+            min="1"
+            value="10"
+          >
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="previewBtn" class="secondary">
+          Preview Messages
+        </button>
+
+        <button id="copyBtn" class="secondary">
+          Copy Messages
+        </button>
+
+        <button id="savePlannerBtn" class="success">
+          Save Planner
+        </button>
+      </div>
+
+      <h3>Message Preview</h3>
+      <div class="preview" id="messagePreview">
+        No messages added.
+      </div>
+
+      <div class="status" id="plannerStatus"></div>
+
+      <h3>Manual Message Batch</h3>
+
+      <p class="hint">
+        Review and confirm each batch before sending. A batch is
+        limited to five messages. Delays are applied between messages.
+      </p>
+
+      <div class="actions">
+        <button id="sendBatchBtn">
+          Confirm & Send Batch
+        </button>
+
+        <button id="stopSenderBtn" class="danger">
+          Stop Sending
+        </button>
+      </div>
+
+      <div class="status" id="senderStatus"></div>
+    </section>
+
+    <!-- GROUP NAME MONITOR -->
+    <section class="panel">
+      <h2>Group Name Monitor</h2>
+
+      <p class="hint">
+        Monitor the selected group's name and restore its configured
+        name when a change is detected.
+      </p>
+
+      <div class="actions">
+        <button id="startBtn" class="success">
+          Start Monitor
+        </button>
+
+        <button id="stopBtn" class="danger">
+          Stop Monitor
+        </button>
+      </div>
+
+      <div class="status" id="monitorMessage"></div>
+    </section>
+
+    <!-- ACTIVITY LOGS -->
+    <section class="panel">
+      <h2>Live Activity Logs</h2>
+
+      <button id="clearLogsBtn" class="secondary">
+        Clear Logs
+      </button>
+
+      <div
+        class="logs"
+        id="liveLogs"
+        style="margin-top:12px"
+      >
+        No activity yet.
+      </div>
+    </section>
+
+  </div>
+</main>
+
+<script src="{{ url_for('static', filename='app.js') }}" defer></script>
 
 </body>
 </html>
