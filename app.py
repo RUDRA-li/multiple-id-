@@ -1,4 +1,3 @@
-
 import os
 import json
 import time
@@ -28,7 +27,7 @@ logger = logging.getLogger("group-locker")
 
 
 # ============================================================
-# LOCKS AND GLOBAL STATE
+# LOCKS AND STATE
 # ============================================================
 
 config_lock = threading.RLock()
@@ -37,7 +36,10 @@ worker_lock = threading.RLock()
 instagram_lock = threading.RLock()
 
 clients = {}
+
 monitor_thread = None
+sender_thread = None
+
 monitor_stop = threading.Event()
 sender_stop = threading.Event()
 
@@ -58,7 +60,7 @@ config = {
 
 
 # ============================================================
-# LOGGING
+# LOGGING AND RESPONSES
 # ============================================================
 
 def add_log(message, level="INFO"):
@@ -89,8 +91,12 @@ def api_error(message, status=400):
     return jsonify(ok=False, error=message), status
 
 
+def json_body():
+    return request.get_json(silent=True) or {}
+
+
 # ============================================================
-# CONFIGURATION STORAGE
+# CONFIGURATION
 # ============================================================
 
 def default_config():
@@ -101,25 +107,21 @@ def default_config():
 
 
 def normalize_config(data):
-    """
-    Supports both the old single-group config and the
-    newer multi-session/multi-group config.
-    """
-
     result = default_config()
 
     if not isinstance(data, dict):
         return result
 
-    # New format
     if isinstance(data.get("sessions"), list):
         result["sessions"] = data["sessions"]
 
     if isinstance(data.get("groups"), list):
         result["groups"] = data["groups"]
 
-    # Old single-group format migration
+    # Migrate old single-group configuration.
     if not result["groups"] and data.get("thread_id"):
+        old_interval = data.get("interval", 15)
+
         result["groups"].append({
             "id": str(uuid.uuid4()),
             "name": "Default Group",
@@ -128,41 +130,39 @@ def normalize_config(data):
             "locked_name": str(
                 data.get("locked_name", "GROUP LOCKED")
             ),
-            "min_interval": int(data.get("interval", 15)),
-            "max_interval": int(data.get("interval", 15)),
+            "min_interval": old_interval,
+            "max_interval": old_interval,
             "messages": [],
             "message_type": "sequential",
             "min_delay": 5,
             "max_delay": 10
         })
 
-    # Sanitize and normalize sessions
     clean_sessions = []
 
     for item in result["sessions"]:
         if not isinstance(item, dict):
             continue
 
-        session_id = str(item.get("id") or uuid.uuid4())
-        session_name = str(
-            item.get("name") or "Instagram Account"
-        )[:80]
-        session_token = str(
-            item.get("sessionid") or item.get("session_id") or ""
+        token = str(
+            item.get("sessionid")
+            or item.get("session_id")
+            or ""
         ).strip()
 
-        if not session_token:
+        if not token:
             continue
 
         clean_sessions.append({
-            "id": session_id,
-            "name": session_name,
-            "sessionid": session_token
+            "id": str(item.get("id") or uuid.uuid4()),
+            "name": str(
+                item.get("name") or "Instagram Account"
+            )[:80],
+            "sessionid": token
         })
 
     result["sessions"] = clean_sessions
 
-    # Sanitize groups
     clean_groups = []
 
     for item in result["groups"]:
@@ -175,20 +175,29 @@ def normalize_config(data):
             continue
 
         try:
-            minimum = int(item.get("min_interval", 15))
-            maximum = int(item.get("max_interval", minimum))
-            minimum = max(1, min(300, minimum))
-            maximum = max(minimum, min(300, maximum))
+            min_interval = int(item.get("min_interval", 15))
+            max_interval = int(
+                item.get("max_interval", min_interval)
+            )
+
+            min_interval = max(1, min(300, min_interval))
+            max_interval = max(
+                min_interval,
+                min(300, max_interval)
+            )
         except (ValueError, TypeError):
-            minimum, maximum = 15, 15
+            min_interval = 15
+            max_interval = 15
 
         try:
             min_delay = int(item.get("min_delay", 5))
             max_delay = int(item.get("max_delay", 10))
+
             min_delay = max(1, min(3600, min_delay))
             max_delay = max(min_delay, min(3600, max_delay))
         except (ValueError, TypeError):
-            min_delay, max_delay = 5, 10
+            min_delay = 5
+            max_delay = 10
 
         messages = item.get("messages", [])
 
@@ -203,8 +212,8 @@ def normalize_config(data):
             "locked_name": str(
                 item.get("locked_name") or "GROUP LOCKED"
             )[:80],
-            "min_interval": minimum,
-            "max_interval": maximum,
+            "min_interval": min_interval,
+            "max_interval": max_interval,
             "messages": [
                 str(message)[:1000]
                 for message in messages[:100]
@@ -230,9 +239,7 @@ def save_config():
 
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-    temp_file = DATA_FILE.with_name(
-        DATA_FILE.name + ".tmp"
-    )
+    temp_file = DATA_FILE.with_name(DATA_FILE.name + ".tmp")
 
     temp_file.write_text(
         json.dumps(snapshot, indent=2),
@@ -262,7 +269,7 @@ def load_config():
 
         add_log("Saved configuration loaded.", "SUCCESS")
 
-        # Persist migration only after successful parsing.
+        # Save normalized configuration.
         save_config()
 
     except Exception as exc:
@@ -291,19 +298,13 @@ def get_group_record(group_id):
 
 
 # ============================================================
-# INSTAGRAM CLIENT MANAGEMENT
+# INSTAGRAM CLIENTS
 # ============================================================
 
-def authenticate_session(session_record):
-    """
-    Recreates an Instagram client from the saved session ID.
-    The session ID is never returned through an API response.
-    """
-
+def authenticate_session(record):
     from instagrapi import Client
 
-    session_id = session_record["id"]
-    session_token = session_record["sessionid"]
+    session_id = record["id"]
 
     with clients_lock:
         existing = clients.get(session_id)
@@ -313,51 +314,41 @@ def authenticate_session(session_record):
 
     candidate = Client()
 
-    try:
-        authenticated = candidate.login_by_sessionid(
-            session_token
-        )
+    authenticated = candidate.login_by_sessionid(
+        record["sessionid"]
+    )
 
-        if not authenticated:
-            raise RuntimeError(
-                "Instagram did not accept this session."
-            )
+    if not authenticated:
+        raise RuntimeError("Instagram rejected this session ID.")
 
-        username = getattr(candidate, "username", None)
+    username = getattr(candidate, "username", None)
 
-        if not username:
-            raise RuntimeError(
-                "Instagram did not return an account username."
-            )
+    if not username:
+        raise RuntimeError("Instagram username was not returned.")
 
-        with clients_lock:
-            # Another request may have authenticated at the same time.
-            existing = clients.get(session_id)
+    with clients_lock:
+        existing = clients.get(session_id)
 
-            if existing is not None:
-                return existing
+        if existing is not None:
+            return existing
 
-            clients[session_id] = candidate
+        clients[session_id] = candidate
 
-        add_log(
-            f"Connected Instagram account @{username}.",
-            "SUCCESS"
-        )
+    add_log(
+        f"Connected Instagram account @{username}.",
+        "SUCCESS"
+    )
 
-        return candidate
-
-    except Exception:
-        # Do not call candidate.logout() here.
-        raise
+    return candidate
 
 
 def get_client(session_id):
-    session_record = get_session_record(session_id)
+    record = get_session_record(session_id)
 
-    if not session_record:
-        raise ValueError("Saved session was not found.")
+    if not record:
+        raise ValueError("Saved Instagram session was not found.")
 
-    return authenticate_session(session_record)
+    return authenticate_session(record)
 
 
 def public_sessions():
@@ -381,209 +372,15 @@ def public_sessions():
 # SESSION API
 # ============================================================
 
-@app.get("/api/sessions")
-def list_sessions():
-    return jsonify(
-        ok=True,
-        sessions=public_sessions()
-    )
-
-
-@app.post("/api/sessions")
-def add_session():
-    body = request.get_json(silent=True) or {}
-
-    name = str(
-        body.get("name") or body.get("session_name") or ""
-    ).strip()
-
-    session_token = str(
-        body.get("sessionid")
-        or body.get("session_id")
-        or ""
-    ).strip()
-
-    if not session_token:
-        return api_error("Enter an Instagram session ID.")
-
-    if len(session_token) > 8192:
-        return api_error("Session ID is too long.")
-
-    if not name:
-        name = "Instagram Account"
-
-    if len(name) > 80:
-        return api_error("Session name is too long.")
-
-    session_id = str(uuid.uuid4())
-
-    record = {
-        "id": session_id,
-        "name": name,
-        "sessionid": session_token
-    }
-
-    # Authenticate before saving the new account.
-    try:
-        from instagrapi import Client
-
-        candidate = Client()
-
-        authenticated = candidate.login_by_sessionid(
-            session_token
-        )
-
-        if not authenticated:
-            raise RuntimeError(
-                "Instagram rejected this session."
-            )
-
-        username = getattr(candidate, "username", None)
-
-        if not username:
-            raise RuntimeError(
-                "Instagram did not return an account username."
-            )
-
-        record["name"] = name or username
-
-        with config_lock:
-            config["sessions"].append(record)
-
-        with clients_lock:
-            clients[session_id] = candidate
-
-        save_config()
-
-        add_log(
-            f"Added Instagram account @{username}.",
-            "SUCCESS"
-        )
-
-        return jsonify(
-            ok=True,
-            session={
-                "id": session_id,
-                "name": record["name"],
-                "connected": True
-            },
-            sessions=public_sessions()
-        )
-
-    except Exception as exc:
-        return api_error(
-            "Instagram login failed: " +
-            safe_error(exc, session_token)
-        )
-
-
-@app.delete("/api/sessions/<session_id>")
-def delete_session(session_id):
-    if state.get("active_session") == session_id:
-        return api_error(
-            "Stop the active operation before removing this account.",
-            409
-        )
-
-    with config_lock:
-        original_count = len(config["sessions"])
-
-        config["sessions"] = [
-            item for item in config["sessions"]
-            if item["id"] != session_id
-        ]
-
-        if len(config["sessions"]) == original_count:
-            return api_error("Session was not found.", 404)
-
-        # Detach groups from the removed account.
-        for group in config["groups"]:
-            if group.get("session_id") == session_id:
-                group["session_id"] = ""
-
-    with clients_lock:
-        # Local disconnect only. Do not call Instagram logout.
-        clients.pop(session_id, None)
-
-    save_config()
-
-    add_log("Saved session removed.", "SUCCESS")
-
-    return jsonify(
-        ok=True,
-        sessions=public_sessions()
-    )
-
-
-# Compatibility login endpoint for the original dashboard.
-@app.post("/api/login")
-def legacy_login():
-    body = request.get_json(silent=True) or {}
-
-    session_token = str(
-        body.get("sessionid")
-        or body.get("session_id")
-        or ""
-    ).strip()
-
-    if not session_token:
-        return api_error("Enter an Instagram session ID.")
-
-    # Reuse an existing saved session if its token matches.
-    with config_lock:
-        existing = next(
-            (
-                item for item in config["sessions"]
-                if item["sessionid"] == session_token
-            ),
-            None
-        )
-
-    if existing:
-        try:
-            client = get_client(existing["id"])
-            username = getattr(client, "username", "Connected")
-
-            return jsonify(
-                ok=True,
-                account=username,
-                session_id=existing["id"]
-            )
-        except Exception as exc:
-            return api_error(
-                "Instagram login failed: " +
-                safe_error(exc, session_token)
-            )
-
-    # Otherwise create a saved session.
-    name = str(body.get("name") or "Instagram Account")
-
-    response, status = add_session_internal(
-        name,
-        session_token
-    )
-
-    if status != 200:
-        return api_error(response, status)
-
-    return jsonify(
-        ok=True,
-        account=response["name"],
-        session_id=response["id"]
-    )
-
-
-def add_session_internal(name, session_token):
+def add_session_internal(name, token):
     from instagrapi import Client
 
     candidate = Client()
 
-    authenticated = candidate.login_by_sessionid(
-        session_token
-    )
+    authenticated = candidate.login_by_sessionid(token)
 
     if not authenticated:
-        raise RuntimeError("Instagram rejected this session.")
+        raise RuntimeError("Instagram rejected this session ID.")
 
     username = getattr(candidate, "username", None)
 
@@ -595,7 +392,7 @@ def add_session_internal(name, session_token):
     record = {
         "id": session_id,
         "name": str(name or username)[:80],
-        "sessionid": session_token
+        "sessionid": token
     }
 
     with config_lock:
@@ -604,7 +401,19 @@ def add_session_internal(name, session_token):
     with clients_lock:
         clients[session_id] = candidate
 
-    save_config()
+    try:
+        save_config()
+    except Exception:
+        with config_lock:
+            config["sessions"] = [
+                item for item in config["sessions"]
+                if item["id"] != session_id
+            ]
+
+        with clients_lock:
+            clients.pop(session_id, None)
+
+        raise
 
     add_log(
         f"Instagram connected as @{username}.",
@@ -613,23 +422,163 @@ def add_session_internal(name, session_token):
 
     return {
         "id": session_id,
-        "name": record["name"]
-    }, 200
+        "name": record["name"],
+        "connected": True
+    }
+
+
+@app.get("/api/sessions")
+def list_sessions():
+    return jsonify(
+        ok=True,
+        sessions=public_sessions()
+    )
+
+
+@app.post("/api/sessions")
+def add_session():
+    body = json_body()
+
+    name = str(
+        body.get("name")
+        or body.get("session_name")
+        or "Instagram Account"
+    ).strip()
+
+    token = str(
+        body.get("sessionid")
+        or body.get("session_id")
+        or ""
+    ).strip()
+
+    if not token:
+        return api_error("Enter an Instagram session ID.")
+
+    if len(token) > 8192:
+        return api_error("Session ID is too long.")
+
+    if len(name) > 80:
+        return api_error("Account name is too long.")
+
+    try:
+        session = add_session_internal(name, token)
+
+        return jsonify(
+            ok=True,
+            session=session,
+            sessions=public_sessions()
+        )
+
+    except Exception as exc:
+        return api_error(
+            "Instagram login failed: " + safe_error(exc, token)
+        )
+
+
+@app.delete("/api/sessions/<session_id>")
+def delete_session(session_id):
+    if (
+        state.get("active_session") == session_id
+        and (state.get("running") or state.get("sending"))
+    ):
+        return api_error(
+            "Stop the active operation before removing this account.",
+            409
+        )
+
+    with config_lock:
+        old_count = len(config["sessions"])
+
+        config["sessions"] = [
+            item for item in config["sessions"]
+            if item["id"] != session_id
+        ]
+
+        if len(config["sessions"]) == old_count:
+            return api_error("Session was not found.", 404)
+
+        for group in config["groups"]:
+            if group.get("session_id") == session_id:
+                group["session_id"] = ""
+
+    # Local disconnect only. Do not invalidate the Instagram session.
+    with clients_lock:
+        clients.pop(session_id, None)
+
+    save_config()
+
+    add_log("Saved Instagram session removed.", "SUCCESS")
+
+    return jsonify(
+        ok=True,
+        sessions=public_sessions()
+    )
+
+
+# Original dashboard login endpoint.
+@app.post("/api/login")
+def legacy_login():
+    body = json_body()
+
+    token = str(
+        body.get("sessionid")
+        or body.get("session_id")
+        or ""
+    ).strip()
+
+    name = str(body.get("name") or "Instagram Account").strip()
+
+    if not token:
+        return api_error("Enter an Instagram session ID.")
+
+    with config_lock:
+        existing = next(
+            (
+                item for item in config["sessions"]
+                if item["sessionid"] == token
+            ),
+            None
+        )
+
+    try:
+        if existing:
+            client = get_client(existing["id"])
+
+            username = getattr(client, "username", "Connected")
+
+            return jsonify(
+                ok=True,
+                account=username,
+                session_id=existing["id"]
+            )
+
+        session = add_session_internal(name, token)
+
+        client = get_client(session["id"])
+        username = getattr(client, "username", session["name"])
+
+        return jsonify(
+            ok=True,
+            account=username,
+            session_id=session["id"],
+            sessions=public_sessions()
+        )
+
+    except Exception as exc:
+        return api_error(
+            "Instagram login failed: " + safe_error(exc, token)
+        )
 
 
 @app.post("/api/logout")
 def logout():
-    """
-    Local disconnect only.
-
-    Do not call Client.logout(), because that sends a logout
-    request to Instagram and can invalidate the active session.
-    """
-
-    body = request.get_json(silent=True) or {}
+    body = json_body()
     session_id = str(body.get("session_id") or "").strip()
 
-    if session_id and state.get("active_session") == session_id:
+    if session_id and (
+        state.get("active_session") == session_id
+        and (state.get("running") or state.get("sending"))
+    ):
         return api_error(
             "Stop the active operation before disconnecting.",
             409
@@ -641,17 +590,106 @@ def logout():
         else:
             clients.clear()
 
-    with config_lock:
-        state["account"] = "Not connected"
-
     add_log("Local Instagram connection cleared.", "SUCCESS")
 
-    return jsonify(ok=True)
+    return jsonify(ok=True, sessions=public_sessions())
 
 
 # ============================================================
 # GROUP API
 # ============================================================
+
+def validate_group_data(body, existing=None):
+    existing = existing or {}
+
+    name = str(body.get("name", existing.get("name", "New Group"))).strip()
+    thread_id = str(
+        body.get("thread_id", existing.get("thread_id", ""))
+    ).strip()
+
+    session_id = str(
+        body.get("session_id", existing.get("session_id", ""))
+    ).strip()
+
+    locked_name = str(
+        body.get("locked_name", existing.get("locked_name", "GROUP LOCKED"))
+    ).strip()
+
+    if not name or len(name) > 80:
+        raise ValueError("Group label must be 1-80 characters.")
+
+    if not thread_id.isdigit():
+        raise ValueError("Enter a valid numeric Group Thread ID.")
+
+    if not get_session_record(session_id):
+        raise ValueError("Select a saved Instagram session.")
+
+    if not locked_name or len(locked_name) > 80:
+        raise ValueError("Locked name must be 1-80 characters.")
+
+    try:
+        min_interval = int(
+            body.get("min_interval", existing.get("min_interval", 15))
+        )
+        max_interval = int(
+            body.get("max_interval", existing.get("max_interval", 15))
+        )
+    except (ValueError, TypeError):
+        raise ValueError("Invalid name-change interval.")
+
+    if not 1 <= min_interval <= max_interval <= 300:
+        raise ValueError(
+            "Name-change intervals must be between 1 and 300 seconds."
+        )
+
+    try:
+        min_delay = int(
+            body.get("min_delay", existing.get("min_delay", 5))
+        )
+        max_delay = int(
+            body.get("max_delay", existing.get("max_delay", 10))
+        )
+    except (ValueError, TypeError):
+        raise ValueError("Invalid message delay.")
+
+    if not 1 <= min_delay <= max_delay <= 3600:
+        raise ValueError(
+            "Message delays must be between 1 and 3600 seconds."
+        )
+
+    messages = body.get("messages", existing.get("messages", []))
+
+    if not isinstance(messages, list):
+        raise ValueError("Messages must be a list.")
+
+    messages = [
+        str(message).strip()[:1000]
+        for message in messages[:100]
+        if str(message).strip()
+    ]
+
+    message_type = (
+        "random"
+        if body.get(
+            "message_type",
+            existing.get("message_type", "sequential")
+        ) == "random"
+        else "sequential"
+    )
+
+    return {
+        "name": name,
+        "thread_id": thread_id,
+        "session_id": session_id,
+        "locked_name": locked_name,
+        "min_interval": min_interval,
+        "max_interval": max_interval,
+        "messages": messages,
+        "message_type": message_type,
+        "min_delay": min_delay,
+        "max_delay": max_delay
+    }
+
 
 @app.get("/api/groups")
 def list_groups():
@@ -663,47 +701,16 @@ def list_groups():
 
 @app.post("/api/groups")
 def add_group():
-    body = request.get_json(silent=True) or {}
-
-    name = str(body.get("name") or "New Group").strip()
-    thread_id = str(body.get("thread_id") or "").strip()
-    session_id = str(body.get("session_id") or "").strip()
-    locked_name = str(
-        body.get("locked_name") or "GROUP LOCKED"
-    ).strip()
-
-    if not thread_id.isdigit():
-        return api_error("Enter a valid numeric Group Thread ID.")
-
-    if not get_session_record(session_id):
-        return api_error("Select a saved Instagram session.")
-
-    if not name or len(name) > 80:
-        return api_error("Group label must be 1-80 characters.")
-
-    if not locked_name or len(locked_name) > 80:
-        return api_error("Locked name must be 1-80 characters.")
+    body = json_body()
 
     try:
-        minimum = int(body.get("min_interval", 15))
-        maximum = int(body.get("max_interval", minimum))
-        minimum = max(1, min(300, minimum))
-        maximum = max(minimum, min(300, maximum))
-    except (TypeError, ValueError):
-        return api_error("Invalid name-change interval.")
+        group_data = validate_group_data(body)
+    except ValueError as exc:
+        return api_error(str(exc))
 
     group = {
         "id": str(uuid.uuid4()),
-        "name": name,
-        "session_id": session_id,
-        "thread_id": thread_id,
-        "locked_name": locked_name,
-        "min_interval": minimum,
-        "max_interval": maximum,
-        "messages": [],
-        "message_type": "sequential",
-        "min_delay": 5,
-        "max_delay": 10
+        **group_data
     }
 
     with config_lock:
@@ -711,14 +718,14 @@ def add_group():
 
     save_config()
 
-    add_log(f"Group added: {name}", "SUCCESS")
+    add_log(f"Group added: {group['name']}", "SUCCESS")
 
     return jsonify(ok=True, group=group)
 
 
 @app.put("/api/groups/<group_id>")
 def update_group(group_id):
-    body = request.get_json(silent=True) or {}
+    body = json_body()
 
     with config_lock:
         group = next(
@@ -732,118 +739,43 @@ def update_group(group_id):
         if group is None:
             return api_error("Group was not found.", 404)
 
-        if state.get("active_group") == group_id and (
-            "thread_id" in body
-            or "session_id" in body
+        if (
+            state.get("active_group") == group_id
+            and (state.get("running") or state.get("sending"))
+            and (
+                "thread_id" in body
+                or "session_id" in body
+            )
         ):
             return api_error(
-                "Stop the active monitor before changing its account or thread.",
+                "Stop the active operation before changing its account or thread.",
                 409
             )
 
-        if "name" in body:
-            name = str(body["name"]).strip()
+        try:
+            updated_data = validate_group_data(body, group)
+        except ValueError as exc:
+            return api_error(str(exc))
 
-            if not name or len(name) > 80:
-                return api_error("Invalid group label.")
-
-            group["name"] = name
-
-        if "thread_id" in body:
-            thread_id = str(body["thread_id"]).strip()
-
-            if not thread_id.isdigit():
-                return api_error("Invalid Group Thread ID.")
-
-            group["thread_id"] = thread_id
-
-        if "session_id" in body:
-            session_id = str(body["session_id"])
-
-            if not get_session_record(session_id):
-                return api_error("Saved session was not found.")
-
-            group["session_id"] = session_id
-
-        if "locked_name" in body:
-            locked_name = str(body["locked_name"]).strip()
-
-            if not locked_name or len(locked_name) > 80:
-                return api_error("Invalid locked group name.")
-
-            group["locked_name"] = locked_name
-
-        if "min_interval" in body or "max_interval" in body:
-            try:
-                minimum = int(
-                    body.get("min_interval", group["min_interval"])
-                )
-                maximum = int(
-                    body.get("max_interval", group["max_interval"])
-                )
-
-                if not 1 <= minimum <= maximum <= 300:
-                    raise ValueError
-
-                group["min_interval"] = minimum
-                group["max_interval"] = maximum
-
-            except (TypeError, ValueError):
-                return api_error(
-                    "Intervals must be between 1 and 300 seconds."
-                )
-
-        if "messages" in body:
-            messages = body["messages"]
-
-            if not isinstance(messages, list):
-                return api_error("Messages must be a list.")
-
-            group["messages"] = [
-                str(message).strip()[:1000]
-                for message in messages[:100]
-                if str(message).strip()
-            ]
-
-        if "message_type" in body:
-            group["message_type"] = (
-                "random"
-                if body["message_type"] == "random"
-                else "sequential"
-            )
-
-        if "min_delay" in body or "max_delay" in body:
-            try:
-                minimum = int(
-                    body.get("min_delay", group["min_delay"])
-                )
-                maximum = int(
-                    body.get("max_delay", group["max_delay"])
-                )
-
-                if not 1 <= minimum <= maximum <= 3600:
-                    raise ValueError
-
-                group["min_delay"] = minimum
-                group["max_delay"] = maximum
-
-            except (TypeError, ValueError):
-                return api_error(
-                    "Message delays must be between 1 and 3600 seconds."
-                )
-
+        group.update(updated_data)
         updated = dict(group)
 
     save_config()
 
-    add_log(f"Group settings saved: {updated['name']}", "SUCCESS")
+    add_log(
+        f"Group settings saved: {updated['name']}",
+        "SUCCESS"
+    )
 
     return jsonify(ok=True, group=updated)
 
 
 @app.delete("/api/groups/<group_id>")
 def delete_group(group_id):
-    if state.get("active_group") == group_id:
+    if (
+        state.get("active_group") == group_id
+        and (state.get("running") or state.get("sending"))
+    ):
         return api_error(
             "Stop the active operation before deleting this group.",
             409
@@ -872,8 +804,6 @@ def delete_group(group_id):
 # ============================================================
 
 def monitor_worker(group_id):
-    global monitor_thread
-
     add_log("Group name monitor started.", "SUCCESS")
 
     try:
@@ -884,13 +814,9 @@ def monitor_worker(group_id):
                 add_log("Group no longer exists.", "WARN")
                 break
 
-            session_id = group["session_id"]
             thread_id = group["thread_id"]
+            session_id = group["session_id"]
             target_name = group["locked_name"]
-
-            if not thread_id.isdigit():
-                add_log("Invalid group Thread ID.", "ERROR")
-                break
 
             try:
                 active_client = get_client(session_id)
@@ -951,6 +877,7 @@ def monitor_worker(group_id):
                                 "Instagram did not confirm the name update.",
                                 "WARN"
                             )
+
                     else:
                         add_log(
                             f"Group name is correct: {current_name}"
@@ -982,10 +909,10 @@ def monitor_worker(group_id):
                     )
                     break
 
-            minimum = group["min_interval"]
-            maximum = group["max_interval"]
-
-            delay = random.randint(minimum, maximum)
+            delay = random.randint(
+                group["min_interval"],
+                group["max_interval"]
+            )
 
             if monitor_stop.wait(delay):
                 break
@@ -1056,16 +983,12 @@ def stop_group_monitor():
 
     add_log("Monitor stop requested.", "WARN")
 
-    return jsonify(
-        ok=True,
-        message="Monitor stop requested."
-    )
+    return jsonify(ok=True, message="Monitor stop requested.")
 
 
-# Legacy start route
 @app.post("/api/start")
 def legacy_start():
-    body = request.get_json(silent=True) or {}
+    body = json_body()
 
     with config_lock:
         groups = list(config["groups"])
@@ -1075,26 +998,27 @@ def legacy_start():
 
     group_id = str(body.get("group_id") or groups[0]["id"])
 
-    if body.get("thread_id"):
-        update_body = {
-            key: body[key]
-            for key in (
-                "thread_id",
-                "locked_name",
-                "min_interval",
-                "max_interval"
-            )
-            if key in body
-        }
+    # Update legacy dashboard settings if supplied.
+    update_body = {
+        key: body[key]
+        for key in (
+            "thread_id",
+            "locked_name",
+            "min_interval",
+            "max_interval"
+        )
+        if key in body
+    }
 
+    if update_body:
         with app.test_request_context(
             json=update_body,
             method="PUT"
         ):
             result = update_group(group_id)
 
-            if isinstance(result, tuple) and result[1] >= 400:
-                return result
+        if isinstance(result, tuple) and result[1] >= 400:
+            return result
 
     return start_group_monitor(group_id)
 
@@ -1186,13 +1110,10 @@ def send_group_batch(group_id, body):
                 )
 
             except Exception as exc:
-                error = safe_error(exc)
-
                 add_log(
-                    "Message send failed: " + error,
+                    "Message send failed: " + safe_error(exc),
                     "ERROR"
                 )
-
                 break
 
             if index < len(messages) - 1:
@@ -1225,8 +1146,7 @@ def send_group_batch(group_id, body):
 
 @app.post("/api/groups/<group_id>/send")
 def send_group_messages(group_id):
-    body = request.get_json(silent=True) or {}
-    return send_group_batch(group_id, body)
+    return send_group_batch(group_id, json_body())
 
 
 @app.post("/api/send/stop")
@@ -1238,10 +1158,9 @@ def stop_sender():
     return jsonify(ok=True)
 
 
-# Legacy sender endpoint
 @app.post("/api/send/start")
 def legacy_send_start():
-    body = request.get_json(silent=True) or {}
+    body = json_body()
 
     group_id = str(body.get("group_id") or "")
 
@@ -1258,12 +1177,12 @@ def legacy_send_start():
 
 
 # ============================================================
-# LEGACY CONFIGURATION AND PLANNER
+# LEGACY CONFIG AND PLANNER
 # ============================================================
 
 @app.post("/api/config")
 def legacy_config():
-    body = request.get_json(silent=True) or {}
+    body = json_body()
 
     with config_lock:
         groups = list(config["groups"])
@@ -1274,11 +1193,6 @@ def legacy_config():
         )
 
     group_id = str(body.get("group_id") or groups[0]["id"])
-
-    group = get_group_record(group_id)
-
-    if not group:
-        return api_error("Group was not found.", 404)
 
     update_body = {
         key: body[key]
@@ -1300,17 +1214,12 @@ def legacy_config():
 
 @app.post("/api/planner")
 def save_planner():
-    body = request.get_json(silent=True) or {}
+    body = json_body()
 
     group_id = str(body.get("group_id") or "")
 
     if not group_id:
         return api_error("Select a group first.")
-
-    group = get_group_record(group_id)
-
-    if not group:
-        return api_error("Group was not found.", 404)
 
     update_body = {
         key: body[key]
@@ -1339,6 +1248,7 @@ def get_state():
     with config_lock:
         current_state = dict(state)
         current_state["logs"] = list(state["logs"])
+        groups = json.loads(json.dumps(config["groups"]))
 
     connected_sessions = public_sessions()
 
@@ -1356,7 +1266,7 @@ def get_state():
         if record:
             account_name = record["name"]
 
-    elif connected_sessions:
+    else:
         connected_names = [
             item["name"]
             for item in connected_sessions
@@ -1365,9 +1275,6 @@ def get_state():
 
         if connected_names:
             account_name = ", ".join(connected_names)
-
-    with config_lock:
-        groups = json.loads(json.dumps(config["groups"]))
 
     return jsonify(
         ok=True,
@@ -1439,8 +1346,7 @@ def server_error(error):
 # STARTUP
 # ============================================================
 
-# This executes when Gunicorn imports app.py as well as when
-# the app is started directly.
+# Runs both with python app.py and when imported by Gunicorn.
 load_config()
 
 
