@@ -1,7 +1,7 @@
 
 /*
- * GROUP LOCKER
- * File: static/app.js
+ * GROUP LOCKER - static/app.js
+ * Original dashboard compatibility + multiple sessions and groups.
  */
 
 (() => {
@@ -13,39 +13,26 @@
     sessions: "/api/sessions",
     groups: "/api/groups",
     state: "/api/state",
-    planner: "/api/planner",
-    config: "/api/config",
-    start: "/api/start",
-    stop: "/api/stop",
     monitorStop: "/api/monitor/stop",
-    senderStop: "/api/send/stop",
-    clearLogs: "/api/logs/clear"
+    senderStop: "/api/send/stop"
   };
 
   const $ = id => document.getElementById(id);
 
   let sessions = [];
   let groups = [];
-  let selectedGroupId = "";
   let selectedSessionId = "";
+  let selectedGroupId = "";
   let latestState = null;
   let polling = false;
-  let initialized = false;
 
-  const normalize = value =>
-    String(value ?? "").trim();
-
-  // ----------------------------------------------------------
-  // API HELPERS
-  // ----------------------------------------------------------
+  const clean = value => String(value ?? "").trim();
 
   async function api(url, method = "GET", body) {
     const options = {
       method,
       cache: "no-store",
-      headers: {
-        Accept: "application/json"
-      }
+      headers: { Accept: "application/json" }
     };
 
     if (body !== undefined) {
@@ -62,7 +49,7 @@
       data = raw ? JSON.parse(raw) : {};
     } catch {
       throw new Error(
-        `Server returned an invalid response (${response.status}).`
+        `Invalid server response (${response.status}).`
       );
     }
 
@@ -75,17 +62,25 @@
     return data;
   }
 
-  function showStatus(id, message, error = false) {
-    const element = $(id);
+  function status(message, error = false) {
+    const el = $("loginmsg");
+    if (!el) return;
 
-    if (!element) return;
-
-    element.textContent = message;
-    element.classList.toggle("error", error);
-    element.classList.toggle("success", !error);
+    el.textContent = message;
+    el.classList.toggle("error", error);
+    el.classList.toggle("success", !error);
   }
 
-  function setBusy(button, busy, busyText = "PLEASE WAIT...") {
+  function sendStatus(message, error = false) {
+    const el = $("sendStatus");
+    if (!el) return;
+
+    el.textContent = message;
+    el.classList.toggle("error", error);
+    el.classList.toggle("success", !error);
+  }
+
+  function setBusy(button, busy, label) {
     if (!button) return;
 
     if (busy) {
@@ -94,7 +89,8 @@
       }
 
       button.disabled = true;
-      button.textContent = busyText;
+
+      if (label) button.textContent = label;
     } else {
       button.disabled = false;
 
@@ -105,182 +101,465 @@
     }
   }
 
-  function escapeHTML(value) {
-    return String(value ?? "").replace(
-      /[&<>"']/g,
-      char => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#039;"
-      })[char]
-    );
+  function make(tag, attrs = {}, text = "") {
+    const node = document.createElement(tag);
+
+    Object.entries(attrs).forEach(([key, value]) => {
+      if (key === "className") {
+        node.className = value;
+      } else if (key === "style") {
+        Object.assign(node.style, value);
+      } else {
+        node.setAttribute(key, value);
+      }
+    });
+
+    if (text) node.textContent = text;
+
+    return node;
   }
 
-  function selectedGroup() {
+  function styleSelect(select) {
+    select.style.cssText =
+      "width:100%;border:1px solid #542487;" +
+      "background:#241238;color:white;" +
+      "border-radius:13px;padding:14px 16px;" +
+      "font-size:14px;margin-top:8px;";
+  }
+
+  // Add multiple-account and group controls without replacing
+  // the original dashboard design.
+
+  function addCompatibilityControls() {
+    const loginPanel = $("session")?.closest(".panel");
+    const groupPanel = $("thread")?.closest(".panel");
+
+    if (!loginPanel || !groupPanel) {
+      throw new Error(
+        "Original Group Locker panel elements were not found."
+      );
+    }
+
+    if (!$("accountPicker")) {
+      const label = make(
+        "label",
+        { for: "accountPicker" },
+        "SAVED INSTAGRAM ACCOUNTS"
+      );
+
+      const picker = make("select", {
+        id: "accountPicker"
+      });
+
+      styleSelect(picker);
+
+      const addName = make("input", {
+        id: "sessionName",
+        type: "text",
+        maxlength: "80",
+        placeholder: "Account label (optional)"
+      });
+
+      addName.style.marginTop = "10px";
+
+      const accountList = make("div", {
+        id: "sessionList",
+        style: {
+          marginTop: "10px",
+          color: "#cbb9df",
+          fontSize: "12px"
+        }
+      });
+
+      const sessionLabel =
+        loginPanel.querySelector('label[for="session"]');
+
+      sessionLabel?.after(
+        label,
+        picker,
+        addName,
+        accountList
+      );
+    }
+
+    if (!$("groupPicker")) {
+      const label = make(
+        "label",
+        { for: "groupPicker" },
+        "SAVED GROUPS"
+      );
+
+      const picker = make("select", {
+        id: "groupPicker"
+      });
+
+      styleSelect(picker);
+
+      const saveButton = make(
+        "button",
+        {
+          id: "saveGroup",
+          type: "button",
+          class: "green"
+        },
+        "SAVE / ADD GROUP"
+      );
+
+      saveButton.style.marginTop = "12px";
+
+      const deleteButton = make(
+        "button",
+        {
+          id: "deleteGroup",
+          type: "button",
+          class: "red"
+        },
+        "DELETE SELECTED GROUP"
+      );
+
+      deleteButton.style.marginTop = "12px";
+
+      const threadLabel =
+        groupPanel.querySelector('label[for="thread"]');
+
+      threadLabel?.before(label, picker);
+
+      const groupActions = make("div", {
+        style: {
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: "10px",
+          marginTop: "12px"
+        }
+      });
+
+      groupActions.append(saveButton, deleteButton);
+      groupPanel.appendChild(groupActions);
+    }
+
+    if (!$("messagePanel")) {
+      const section = make("section", {
+        id: "messagePanel"
+      });
+
+      section.appendChild(
+        make("h3", {}, "05  MESSAGE SENDER")
+      );
+
+      const panel = make("div", {
+        class: "panel"
+      });
+
+      panel.appendChild(
+        make(
+          "div",
+          { class: "notice" },
+          "Send only a manually confirmed batch to the selected group. Each batch is limited to five messages."
+        )
+      );
+
+      panel.appendChild(
+        make(
+          "label",
+          { for: "messages" },
+          "MESSAGES (ONE PER LINE)"
+        )
+      );
+
+      const messages = make("textarea", {
+        id: "messages",
+        rows: "5",
+        placeholder:
+          "Hello everyone!\nHow are you all?"
+      });
+
+      messages.style.cssText =
+        "width:100%;border:1px solid #542487;" +
+        "background:#241238;color:white;" +
+        "border-radius:13px;padding:14px 16px;" +
+        "font:14px Arial;resize:vertical;";
+
+      panel.appendChild(messages);
+
+      const delays = make("div", {
+        style: {
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: "10px"
+        }
+      });
+
+      const minWrap = make("div");
+
+      minWrap.appendChild(
+        make(
+          "label",
+          { for: "minDelay" },
+          "MIN DELAY (SECONDS)"
+        )
+      );
+
+      minWrap.appendChild(
+        make("input", {
+          id: "minDelay",
+          type: "number",
+          min: "1",
+          max: "3600",
+          value: "5"
+        })
+      );
+
+      const maxWrap = make("div");
+
+      maxWrap.appendChild(
+        make(
+          "label",
+          { for: "maxDelay" },
+          "MAX DELAY (SECONDS)"
+        )
+      );
+
+      maxWrap.appendChild(
+        make("input", {
+          id: "maxDelay",
+          type: "number",
+          min: "1",
+          max: "3600",
+          value: "10"
+        })
+      );
+
+      delays.append(minWrap, maxWrap);
+      panel.appendChild(delays);
+
+      const actions = make("div", {
+        class: "actions"
+      });
+
+      actions.append(
+        make(
+          "button",
+          {
+            id: "sendBatch",
+            type: "button",
+            class: "green"
+          },
+          "SEND CONFIRMED BATCH"
+        ),
+        make(
+          "button",
+          {
+            id: "stopSending",
+            type: "button",
+            class: "red"
+          },
+          "STOP SENDING"
+        )
+      );
+
+      panel.appendChild(actions);
+
+      panel.appendChild(
+        make("div", {
+          id: "sendStatus",
+          class: "hint",
+          role: "status"
+        })
+      );
+
+      section.appendChild(panel);
+
+      const statusSection =
+        $("status")?.closest("section");
+
+      statusSection?.before(section);
+    }
+  }
+
+  function currentGroup() {
     return groups.find(
       group => group.id === selectedGroupId
     ) || null;
   }
 
-  function selectedSession() {
+  function currentSession() {
     return sessions.find(
       session => session.id === selectedSessionId
     ) || null;
   }
 
-  // ----------------------------------------------------------
-  // SESSION MANAGEMENT
-  // ----------------------------------------------------------
+  // ---------------- SESSIONS ----------------
 
   async function loadSessions() {
-    const result = await api(API.sessions);
+    const data = await api(API.sessions);
 
-    sessions = Array.isArray(result.sessions)
-      ? result.sessions
+    sessions = Array.isArray(data.sessions)
+      ? data.sessions
       : [];
 
+    if (!sessions.some(
+      session => session.id === selectedSessionId
+    )) {
+      selectedSessionId = sessions[0]?.id || "";
+    }
+
     renderSessions();
-    updateSessionSelectors();
   }
 
   function renderSessions() {
-    const container = $("sessionList");
+    const picker = $("accountPicker");
+    const list = $("sessionList");
 
-    if (!container) return;
+    if (picker) {
+      const old = selectedSessionId;
 
-    if (!sessions.length) {
-      container.textContent = "No Instagram accounts added yet.";
-      return;
-    }
-
-    container.replaceChildren();
-
-    sessions.forEach(session => {
-      const card = document.createElement("div");
-      card.className = "session-card";
-
-      const details = document.createElement("div");
-
-      const name = document.createElement("strong");
-      name.textContent = session.name;
-
-      const status = document.createElement("span");
-      status.textContent = session.connected
-        ? "CONNECTED"
-        : "SAVED";
-
-      status.className = session.connected
-        ? "status-connected"
-        : "status-disconnected";
-
-      details.append(name, status);
-
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.textContent = "Remove";
-      remove.className = "danger";
-
-      remove.addEventListener("click", () => {
-        removeSession(session.id, remove);
-      });
-
-      card.append(details, remove);
-      container.appendChild(card);
-    });
-  }
-
-  function updateSessionSelectors() {
-    const selectors = [
-      $("groupSession")
-    ].filter(Boolean);
-
-    selectors.forEach(select => {
-      const previous = select.value;
-
-      select.replaceChildren();
-
-      const placeholder = document.createElement("option");
-      placeholder.value = "";
-      placeholder.textContent = "Select Instagram account";
-
-      select.appendChild(placeholder);
+      picker.replaceChildren(
+        make("option", {
+          value: ""
+        }, "Select account")
+      );
 
       sessions.forEach(session => {
-        const option = document.createElement("option");
-        option.value = session.id;
-        option.textContent = session.name;
-
-        select.appendChild(option);
+        picker.appendChild(
+          make(
+            "option",
+            { value: session.id },
+            `${session.name}${session.connected
+              ? " · CONNECTED"
+              : " · SAVED"}`
+          )
+        );
       });
 
-      if (sessions.some(item => item.id === previous)) {
-        select.value = previous;
-      } else if (selectedSessionId) {
-        select.value = selectedSessionId;
+      picker.value = sessions.some(
+        session => session.id === old
+      )
+        ? old
+        : (sessions[0]?.id || "");
+    }
+
+    if (list) {
+      list.replaceChildren();
+
+      if (!sessions.length) {
+        list.textContent = "No saved accounts yet.";
       }
-    });
+
+      sessions.forEach(session => {
+        const row = make("div", {
+          style: {
+            display: "flex",
+            justifyContent: "space-between",
+            gap: "8px",
+            padding: "6px 0",
+            borderBottom: "1px solid #38204f"
+          }
+        });
+
+        row.appendChild(
+          make(
+            "span",
+            {},
+            `${session.name} — ${
+              session.connected ? "CONNECTED" : "SAVED"
+            }`
+          )
+        );
+
+        const remove = make(
+          "button",
+          {
+            type: "button",
+            style: { padding: "5px 9px" }
+          },
+          "Remove"
+        );
+
+        remove.addEventListener(
+          "click",
+          () => removeSession(session.id)
+        );
+
+        row.appendChild(remove);
+        list.appendChild(row);
+      });
+    }
   }
 
-  async function addSession() {
-    const name = normalize($("sessionName")?.value);
-    const sessionid = normalize($("sessionId")?.value);
-    const button = $("addSessionBtn");
+  async function login() {
+    const token = clean($("session")?.value);
 
-    if (!sessionid) {
-      showStatus(
-        "sessionStatus",
-        "Enter your Instagram session ID.",
+    if (!token) {
+      return status(
+        "Paste your Instagram session ID first.",
         true
       );
-      return;
     }
+
+    const button = $("login");
 
     setBusy(button, true, "CONNECTING...");
 
     try {
-      const result = await api(API.sessions, "POST", {
-        name,
-        sessionid
-      });
+      const result = await api(
+        API.login,
+        "POST",
+        {
+          sessionid: token,
+          name: clean($("sessionName")?.value) || undefined
+        }
+      );
 
-      if ($("sessionId")) {
-        $("sessionId").value = "";
-      }
+      selectedSessionId = result.session_id || "";
+
+      $("session").value = "";
 
       if ($("sessionName")) {
         $("sessionName").value = "";
       }
 
-      selectedSessionId = result.session.id;
-
       await loadSessions();
-
-      showStatus(
-        "sessionStatus",
-        "Instagram account connected successfully."
-      );
-
+      await loadGroups();
       await refreshState();
 
-    } catch (error) {
-      showStatus(
-        "sessionStatus",
-        error.message,
-        true
+      status(
+        `Connected as @${result.account || "Instagram account"}. Account saved.`
       );
+
+    } catch (error) {
+      status(error.message, true);
+
     } finally {
       setBusy(button, false);
     }
   }
 
-  async function removeSession(id, button) {
-    if (!confirm("Remove this saved Instagram account?")) {
-      return;
-    }
+  async function logout() {
+    const session = currentSession();
 
-    setBusy(button, true, "REMOVING...");
+    try {
+      await api(
+        API.logout,
+        "POST",
+        { session_id: session?.id || "" }
+      );
+
+      await loadSessions();
+      await refreshState();
+
+      status(
+        "Local connection disconnected. Saved session remains available."
+      );
+
+    } catch (error) {
+      status(error.message, true);
+    }
+  }
+
+  async function removeSession(id) {
+    if (!confirm(
+      "Remove this saved account? Groups assigned to it will need another account."
+    )) return;
 
     try {
       await api(
@@ -296,410 +575,193 @@
       await loadGroups();
       await refreshState();
 
-      showStatus(
-        "sessionStatus",
-        "Account removed."
-      );
+      status("Account removed.");
 
     } catch (error) {
-      showStatus(
-        "sessionStatus",
-        error.message,
-        true
-      );
-    } finally {
-      setBusy(button, false);
+      status(error.message, true);
     }
   }
 
-  async function loginLegacy() {
-    const sessionid = normalize($("sessionId")?.value);
-    const button = $("loginBtn");
-
-    if (!sessionid) {
-      showStatus(
-        "sessionStatus",
-        "Enter your Instagram session ID.",
-        true
-      );
-      return;
-    }
-
-    setBusy(button, true, "CONNECTING...");
-
-    try {
-      const result = await api(API.login, "POST", {
-        sessionid
-      });
-
-      if ($("sessionId")) {
-        $("sessionId").value = "";
-      }
-
-      selectedSessionId = result.session_id || "";
-
-      await loadSessions();
-      await refreshState();
-
-      showStatus(
-        "sessionStatus",
-        `Connected as @${result.account || "Instagram account"}.`
-      );
-
-    } catch (error) {
-      showStatus(
-        "sessionStatus",
-        error.message,
-        true
-      );
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  async function logout() {
-    const session = selectedSession();
-
-    const button = $("logoutBtn");
-
-    setBusy(button, true, "DISCONNECTING...");
-
-    try {
-      await api(API.logout, "POST", {
-        session_id: session?.id || ""
-      });
-
-      await loadSessions();
-      await refreshState();
-
-      showStatus(
-        "sessionStatus",
-        "Local connection disconnected. Instagram session was not logged out."
-      );
-
-    } catch (error) {
-      showStatus(
-        "sessionStatus",
-        error.message,
-        true
-      );
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  // ----------------------------------------------------------
-  // GROUP MANAGEMENT
-  // ----------------------------------------------------------
+  // ---------------- GROUPS ----------------
 
   async function loadGroups() {
-    const result = await api(API.groups);
+    const data = await api(API.groups);
 
-    groups = Array.isArray(result.groups)
-      ? result.groups
+    groups = Array.isArray(data.groups)
+      ? data.groups
       : [];
 
-    if (!groups.some(group => group.id === selectedGroupId)) {
+    if (!groups.some(
+      group => group.id === selectedGroupId
+    )) {
       selectedGroupId = groups[0]?.id || "";
     }
 
     renderGroups();
-    updateGroupSelector();
-    loadSelectedGroup();
+    fillGroupForm();
   }
 
   function renderGroups() {
-    const container = $("groupList");
+    const picker = $("groupPicker");
 
-    if (!container) return;
+    if (!picker) return;
 
-    if (!groups.length) {
-      container.textContent = "No groups configured yet.";
-      return;
-    }
-
-    container.replaceChildren();
-
-    groups.forEach(group => {
-      const card = document.createElement("div");
-
-      card.className = "group-card";
-
-      if (group.id === selectedGroupId) {
-        card.classList.add("selected");
-      }
-
-      const info = document.createElement("div");
-
-      const name = document.createElement("strong");
-      name.textContent = group.name;
-
-      const thread = document.createElement("span");
-      thread.textContent = `Thread ID: ${group.thread_id}`;
-
-      info.append(name, thread);
-
-      const select = document.createElement("button");
-      select.type = "button";
-      select.textContent = "Select";
-
-      select.addEventListener("click", () => {
-        selectedGroupId = group.id;
-        selectedSessionId = group.session_id;
-
-        renderGroups();
-        updateGroupSelector();
-        updateSessionSelectors();
-        loadSelectedGroup();
-      });
-
-      card.append(info, select);
-      container.appendChild(card);
-    });
-  }
-
-  function updateGroupSelector() {
-    const select = $("selectedGroup");
-
-    if (!select) return;
-
-    const previous = selectedGroupId;
-
-    select.replaceChildren();
+    picker.replaceChildren(
+      make(
+        "option",
+        { value: "" },
+        "Add a new group"
+      )
+    );
 
     groups.forEach(group => {
-      const option = document.createElement("option");
-      option.value = group.id;
-      option.textContent = group.name;
-
-      select.appendChild(option);
+      picker.appendChild(
+        make(
+          "option",
+          { value: group.id },
+          `${group.name} · ${group.thread_id}`
+        )
+      );
     });
 
-    if (groups.some(group => group.id === previous)) {
-      select.value = previous;
-    }
+    picker.value = selectedGroupId;
   }
 
-  function loadSelectedGroup() {
-    const group = selectedGroup();
+  function fillGroupForm() {
+    const group = currentGroup();
 
     if (!group) {
-      [
-        "threadId",
-        "lockedName",
-        "minNameInterval",
-        "maxNameInterval",
-        "messages",
-        "minDelay",
-        "maxDelay"
-      ].forEach(id => {
-        if ($(id)) $(id).value = "";
-      });
-
-      if ($("currentName")) {
-        $("currentName").textContent = "—";
-      }
+      if ($("thread")) $("thread").value = "";
+      if ($("name")) $("name").value = "GROUP LOCKED";
+      if ($("interval")) $("interval").value = "15";
+      if ($("current")) $("current").value = "—";
 
       return;
     }
 
-    selectedSessionId = group.session_id;
+    selectedSessionId =
+      group.session_id || selectedSessionId;
 
-    if ($("selectedGroup")) {
-      $("selectedGroup").value = group.id;
-    }
+    $("thread").value = group.thread_id || "";
+    $("name").value =
+      group.locked_name || "GROUP LOCKED";
 
-    if ($("groupSession")) {
-      $("groupSession").value = group.session_id;
-    }
+    $("interval").value =
+      group.min_interval || 15;
 
-    if ($("threadId")) {
-      $("threadId").value = group.thread_id;
-    }
-
-    if ($("lockedName")) {
-      $("lockedName").value = group.locked_name;
-    }
-
-    if ($("minNameInterval")) {
-      $("minNameInterval").value = group.min_interval;
-    }
-
-    if ($("maxNameInterval")) {
-      $("maxNameInterval").value = group.max_interval;
-    }
-
-    if ($("messages")) {
-      $("messages").value = (group.messages || []).join("\n");
-    }
-
-    if ($("messageType")) {
-      $("messageType").value = group.message_type || "sequential";
-    }
-
-    if ($("minDelay")) {
-      $("minDelay").value = group.min_delay;
-    }
-
-    if ($("maxDelay")) {
-      $("maxDelay").value = group.max_delay;
-    }
-
-    if ($("currentName")) {
-      $("currentName").textContent =
+    if ($("current")) {
+      $("current").value =
         latestState?.current_name || "—";
     }
 
-    updatePreview();
-  }
-
-  async function addGroup() {
-    const body = getGroupForm();
-
-    if (!body) return;
-
-    const button = $("addGroupBtn");
-
-    setBusy(button, true, "ADDING...");
-
-    try {
-      const result = await api(API.groups, "POST", {
-        ...body,
-        name: normalize($("groupName")?.value) || "New Group"
-      });
-
-      selectedGroupId = result.group.id;
-      selectedSessionId = result.group.session_id;
-
-      await loadGroups();
-
-      showStatus(
-        "groupStatus",
-        "Group added successfully."
-      );
-
-    } catch (error) {
-      showStatus(
-        "groupStatus",
-        error.message,
-        true
-      );
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  function getGroupForm() {
-    const session_id = normalize($("groupSession")?.value);
-    const thread_id = normalize($("threadId")?.value);
-    const locked_name = normalize($("lockedName")?.value);
-
-    const min_interval = Number(
-      $("minNameInterval")?.value || 15
-    );
-
-    const max_interval = Number(
-      $("maxNameInterval")?.value || min_interval
-    );
-
-    if (!session_id) {
-      showStatus("groupStatus", "Select an Instagram account.", true);
-      return null;
+    if ($("accountPicker")) {
+      $("accountPicker").value = selectedSessionId;
     }
 
-    if (!/^\d+$/.test(thread_id)) {
-      showStatus("groupStatus", "Enter a valid Thread ID.", true);
-      return null;
-    }
-
-    if (!locked_name) {
-      showStatus("groupStatus", "Enter the locked group name.", true);
-      return null;
-    }
-
-    if (
-      !Number.isInteger(min_interval) ||
-      !Number.isInteger(max_interval) ||
-      min_interval < 1 ||
-      max_interval < min_interval ||
-      max_interval > 300
-    ) {
-      showStatus(
-        "groupStatus",
-        "Name intervals must be between 1 and 300 seconds.",
-        true
-      );
-      return null;
-    }
-
-    return {
-      session_id,
-      thread_id,
-      locked_name,
-      min_interval,
-      max_interval
-    };
+    renderSessions();
   }
 
   async function saveGroup() {
-    const group = selectedGroup();
+    const sessionId =
+      selectedSessionId ||
+      $("accountPicker")?.value ||
+      "";
 
-    if (!group) {
-      showStatus("groupStatus", "Select a group first.", true);
+    const threadId = clean($("thread")?.value);
+    const lockedName = clean($("name")?.value);
+
+    const interval = Number(
+      $("interval")?.value || 15
+    );
+
+    if (!sessionId) {
+      status(
+        "Log in and select an Instagram account first.",
+        true
+      );
       return false;
     }
 
-    const body = getGroupForm();
+    if (!/^\d+$/.test(threadId)) {
+      status("Enter a valid numeric Group Thread ID.", true);
+      return false;
+    }
 
-    if (!body) return false;
+    if (!lockedName) {
+      status("Enter the locked group name.", true);
+      return false;
+    }
 
-    const button = $("saveConfigBtn");
+    if (
+      !Number.isInteger(interval) ||
+      interval < 1 ||
+      interval > 300
+    ) {
+      status(
+        "Check interval must be 1-300 seconds.",
+        true
+      );
+      return false;
+    }
 
-    setBusy(button, true, "SAVING...");
+    const body = {
+      name:
+        currentGroup()?.name ||
+        `Group ${groups.length + 1}`,
+
+      session_id: sessionId,
+      thread_id: threadId,
+      locked_name: lockedName,
+      min_interval: interval,
+      max_interval: interval
+    };
 
     try {
-      const result = await api(
-        `${API.groups}/${encodeURIComponent(group.id)}`,
-        "PUT",
-        body
-      );
+      let result;
 
-      groups = groups.map(item =>
-        item.id === group.id ? result.group : item
-      );
+      if (currentGroup()) {
+        result = await api(
+          `${API.groups}/${encodeURIComponent(selectedGroupId)}`,
+          "PUT",
+          body
+        );
 
-      selectedSessionId = result.group.session_id;
+        groups = groups.map(group =>
+          group.id === selectedGroupId
+            ? result.group
+            : group
+        );
 
-      renderGroups();
-      updateGroupSelector();
+      } else {
+        result = await api(
+          API.groups,
+          "POST",
+          body
+        );
 
-      showStatus(
-        "groupStatus",
-        "Group configuration saved."
-      );
+        selectedGroupId = result.group.id;
+      }
+
+      await loadGroups();
+
+      status("Group configuration saved.");
 
       return true;
 
     } catch (error) {
-      showStatus(
-        "groupStatus",
-        error.message,
-        true
-      );
-
+      status(error.message, true);
       return false;
-
-    } finally {
-      setBusy(button, false);
     }
   }
 
   async function deleteGroup() {
-    const group = selectedGroup();
+    const group = currentGroup();
 
-    if (!group) return;
+    if (!group) {
+      return status("Select a group to delete.", true);
+    }
 
-    if (!confirm(`Delete group "${group.name}"?`)) {
+    if (!confirm(`Delete group ${group.name}?`)) {
       return;
     }
 
@@ -714,210 +776,143 @@
       await loadGroups();
       await refreshState();
 
-      showStatus("groupStatus", "Group deleted.");
+      status("Group deleted.");
 
     } catch (error) {
-      showStatus(
-        "groupStatus",
-        error.message,
-        true
-      );
+      status(error.message, true);
     }
   }
 
-  // ----------------------------------------------------------
-  // MESSAGE PLANNER
-  // ----------------------------------------------------------
+  // ---------------- GROUP NAME MONITOR ----------------
 
-  function getMessages() {
-    return normalize($("messages")?.value)
-      .split(/\r?\n/)
-      .map(message => message.trim())
-      .filter(Boolean);
-  }
+  async function startMonitor() {
+    if (!(await saveGroup())) return;
 
-  function updatePreview() {
-    const preview = $("messagePreview");
-
-    if (!preview) return;
-
-    const messages = getMessages();
-
-    preview.replaceChildren();
-
-    if (!messages.length) {
-      preview.textContent = "No messages added.";
-      return;
-    }
-
-    messages.forEach((message, index) => {
-      const line = document.createElement("div");
-
-      line.textContent = `${index + 1}. ${message}`;
-
-      preview.appendChild(line);
-    });
-  }
-
-  async function savePlanner() {
-    const group = selectedGroup();
+    const group = currentGroup();
 
     if (!group) {
-      showStatus("plannerStatus", "Select a group first.", true);
-      return false;
+      return status("Save a group first.", true);
     }
 
-    const messages = getMessages();
-
-    if (messages.length > 100) {
-      showStatus(
-        "plannerStatus",
-        "Maximum 100 saved messages.",
-        true
-      );
-      return false;
-    }
-
-    const message_type =
-      $("messageType")?.value === "random"
-        ? "random"
-        : "sequential";
-
-    const min_delay = Number(
-      $("minDelay")?.value || 5
-    );
-
-    const max_delay = Number(
-      $("maxDelay")?.value || min_delay
-    );
-
-    if (
-      !Number.isInteger(min_delay) ||
-      !Number.isInteger(max_delay) ||
-      min_delay < 1 ||
-      max_delay < min_delay ||
-      max_delay > 3600
-    ) {
-      showStatus(
-        "plannerStatus",
-        "Message delays must be between 1 and 3600 seconds.",
-        true
-      );
-      return false;
-    }
+    setBusy($("start"), true, "STARTING...");
 
     try {
       const result = await api(
+        `${API.groups}/${encodeURIComponent(group.id)}/monitor/start`,
+        "POST",
+        {}
+      );
+
+      status(
+        result.message || "Group name monitor started."
+      );
+
+      await refreshState();
+
+    } catch (error) {
+      status(error.message, true);
+
+    } finally {
+      setBusy($("start"), false);
+    }
+  }
+
+  async function stopMonitor() {
+    try {
+      const result = await api(
+        API.monitorStop,
+        "POST",
+        {}
+      );
+
+      status(
+        result.message || "Monitor stop requested."
+      );
+
+      await refreshState();
+
+    } catch (error) {
+      status(error.message, true);
+    }
+  }
+
+  // ---------------- MANUAL MESSAGE BATCH ----------------
+
+  async function sendBatch() {
+    const group = currentGroup();
+
+    if (!group) {
+      return sendStatus(
+        "Save/select a group first.",
+        true
+      );
+    }
+
+    const messages = clean(
+      $("messages")?.value
+    )
+      .split(/\r?\n/)
+      .map(message => message.trim())
+      .filter(Boolean);
+
+    const minDelay = Number(
+      $("minDelay")?.value || 5
+    );
+
+    const maxDelay = Number(
+      $("maxDelay")?.value || minDelay
+    );
+
+    if (!messages.length) {
+      return sendStatus(
+        "Enter at least one message.",
+        true
+      );
+    }
+
+    if (messages.length > 5) {
+      return sendStatus(
+        "A confirmed batch is limited to five messages.",
+        true
+      );
+    }
+
+    if (
+      !Number.isInteger(minDelay) ||
+      !Number.isInteger(maxDelay) ||
+      minDelay < 1 ||
+      maxDelay < minDelay ||
+      maxDelay > 3600
+    ) {
+      return sendStatus(
+        "Delays must be between 1 and 3600 seconds.",
+        true
+      );
+    }
+
+    if (!confirm(
+      `Send ${messages.length} message(s) to ${group.name}?`
+    )) {
+      return;
+    }
+
+    try {
+      await api(
         `${API.groups}/${encodeURIComponent(group.id)}`,
         "PUT",
         {
           messages,
-          message_type,
-          min_delay,
-          max_delay
+          min_delay: minDelay,
+          max_delay: maxDelay
         }
       );
 
-      groups = groups.map(item =>
-        item.id === group.id ? result.group : item
+      setBusy(
+        $("sendBatch"),
+        true,
+        "SENDING..."
       );
 
-      showStatus(
-        "plannerStatus",
-        "Message planner saved successfully."
-      );
-
-      updatePreview();
-
-      return true;
-
-    } catch (error) {
-      showStatus(
-        "plannerStatus",
-        error.message,
-        true
-      );
-
-      return false;
-    }
-  }
-
-  async function copyPreview() {
-    const messages = getMessages();
-
-    if (!messages.length) {
-      showStatus(
-        "plannerStatus",
-        "There are no messages to copy.",
-        true
-      );
-      return;
-    }
-
-    try {
-      await navigator.clipboard.writeText(
-        messages.join("\n")
-      );
-
-      showStatus(
-        "plannerStatus",
-        "Messages copied."
-      );
-
-    } catch {
-      showStatus(
-        "plannerStatus",
-        "Clipboard access is unavailable in this browser.",
-        true
-      );
-    }
-  }
-
-  // ----------------------------------------------------------
-  // MANUALLY CONFIRMED MESSAGE BATCH
-  // ----------------------------------------------------------
-
-  async function sendBatch() {
-    const group = selectedGroup();
-
-    if (!group) {
-      showStatus("senderStatus", "Select a group first.", true);
-      return;
-    }
-
-    const saved = await savePlanner();
-
-    if (!saved) return;
-
-    let messages = getMessages();
-
-    if (!messages.length) {
-      showStatus("senderStatus", "Add messages first.", true);
-      return;
-    }
-
-    if (messages.length > 5) {
-      showStatus(
-        "senderStatus",
-        "A confirmed batch can contain at most five messages.",
-        true
-      );
-      return;
-    }
-
-    if (
-      !confirm(
-        `Confirm sending ${messages.length} message(s) to "${group.name}"?`
-      )
-    ) {
-      return;
-    }
-
-    const button = $("sendBatchBtn");
-
-    setBusy(button, true, "SENDING...");
-
-    try {
       const result = await api(
         `${API.groups}/${encodeURIComponent(group.id)}/send`,
         "POST",
@@ -928,170 +923,60 @@
         }
       );
 
-      showStatus(
-        "senderStatus",
-        result.message || "Batch completed."
+      sendStatus(
+        result.message ||
+        `Sent ${result.sent} of ${result.total} messages.`
       );
-
-      await refreshState();
 
     } catch (error) {
-      showStatus(
-        "senderStatus",
-        error.message,
-        true
-      );
+      sendStatus(error.message, true);
+
     } finally {
-      setBusy(button, false);
-    }
-  }
-
-  async function stopSender() {
-    try {
-      await api(API.senderStop, "POST", {});
-
-      showStatus(
-        "senderStatus",
-        "Stop requested."
-      );
-
+      setBusy($("sendBatch"), false);
       await refreshState();
-
-    } catch (error) {
-      showStatus(
-        "senderStatus",
-        error.message,
-        true
-      );
     }
   }
 
-  // ----------------------------------------------------------
-  // GROUP NAME MONITOR
-  // ----------------------------------------------------------
-
-  async function startMonitor() {
-    const group = selectedGroup();
-
-    if (!group) {
-      showStatus("monitorMessage", "Select a group first.", true);
-      return;
-    }
-
-    const saved = await saveGroup();
-
-    if (!saved) return;
-
-    const button = $("startBtn");
-
-    setBusy(button, true, "STARTING...");
-
+  async function stopSending() {
     try {
-      const result = await api(
-        `${API.groups}/${encodeURIComponent(group.id)}/monitor/start`,
+      await api(
+        API.senderStop,
         "POST",
         {}
       );
 
-      showStatus(
-        "monitorMessage",
-        result.message || "Monitor started."
-      );
+      sendStatus("Stop requested.");
 
       await refreshState();
 
     } catch (error) {
-      showStatus(
-        "monitorMessage",
-        error.message,
-        true
-      );
-    } finally {
-      setBusy(button, false);
+      sendStatus(error.message, true);
     }
   }
 
-  async function stopMonitor() {
-    const button = $("stopBtn");
-
-    setBusy(button, true, "STOPPING...");
-
-    try {
-      const result = await api(
-        API.monitorStop,
-        "POST",
-        {}
-      );
-
-      showStatus(
-        "monitorMessage",
-        result.message || "Stop requested."
-      );
-
-      await refreshState();
-
-    } catch (error) {
-      showStatus(
-        "monitorMessage",
-        error.message,
-        true
-      );
-    } finally {
-      setBusy(button, false);
-    }
-  }
-
-  // ----------------------------------------------------------
-  // LIVE LOGS
-  // ----------------------------------------------------------
+  // ---------------- STATUS AND LOGS ----------------
 
   function renderLogs(logs) {
-    const container = $("liveLogs");
+    const box = $("logs");
 
-    if (!container) return;
+    if (!box) return;
 
-    const entries = Array.isArray(logs)
-      ? logs.slice(-100)
-      : [];
-
-    container.replaceChildren();
-
-    if (!entries.length) {
-      container.textContent = "No activity yet.";
+    if (!Array.isArray(logs) || !logs.length) {
+      box.textContent = "Waiting for activity...";
       return;
     }
 
-    entries.forEach(entry => {
-      const line = document.createElement("div");
+    box.textContent = logs
+      .slice(-100)
+      .map(item =>
+        `[${item.time || "--:--:--"}] ` +
+        `${item.level || "INFO"}: ` +
+        `${item.message || ""}`
+      )
+      .join("\n");
 
-      const time = document.createElement("span");
-      time.textContent = `[${entry.time || "--:--:--"}] `;
-
-      const level = document.createElement("strong");
-      level.textContent = `${entry.level || "INFO"}: `;
-
-      const message = document.createElement("span");
-      message.textContent = entry.message || "";
-
-      line.append(time, level, message);
-      container.appendChild(line);
-    });
-
-    container.scrollTop = container.scrollHeight;
+    box.scrollTop = box.scrollHeight;
   }
-
-  async function clearLogs() {
-    try {
-      await api(API.clearLogs, "POST", {});
-      renderLogs([]);
-    } catch (error) {
-      console.error(error);
-    }
-  }
-
-  // ----------------------------------------------------------
-  // DASHBOARD STATUS
-  // ----------------------------------------------------------
 
   async function refreshState() {
     if (polling) return;
@@ -1099,223 +984,160 @@
     polling = true;
 
     try {
-      const result = await api(API.state);
+      const data = await api(API.state);
 
-      latestState = result;
+      latestState = data;
 
-      if (Array.isArray(result.sessions)) {
-        sessions = result.sessions;
+      if (Array.isArray(data.sessions)) {
+        sessions = data.sessions;
+
+        if (!sessions.some(
+          session => session.id === selectedSessionId
+        )) {
+          selectedSessionId = sessions[0]?.id || "";
+        }
+
         renderSessions();
-        updateSessionSelectors();
       }
 
-      if (Array.isArray(result.groups)) {
-        groups = result.groups;
+      if (Array.isArray(data.groups)) {
+        groups = data.groups;
 
-        if (!groups.some(group => group.id === selectedGroupId)) {
+        if (!groups.some(
+          group => group.id === selectedGroupId
+        )) {
           selectedGroupId = groups[0]?.id || "";
         }
 
         renderGroups();
-        updateGroupSelector();
       }
 
-      const connected = Boolean(result.connected);
-      const running = Boolean(result.running);
-      const sending = Boolean(result.sending);
-
-      const account = $("accountStatus");
-
-      if (account) {
-        account.textContent =
-          result.account || "Not connected";
+      if ($("account")) {
+        $("account").textContent =
+          data.account || "Not connected";
       }
 
-      const loginStatus = $("loginStatus");
-
-      if (loginStatus) {
-        loginStatus.textContent = connected
-          ? "CONNECTED"
-          : "DISCONNECTED";
+      if ($("status")) {
+        $("status").textContent =
+          data.running
+            ? "RUNNING"
+            : (data.connected ? "CONNECTED" : "OFF");
       }
 
-      if ($("monitorStatus")) {
-        $("monitorStatus").textContent = running
-          ? "RUNNING"
-          : "STOPPED";
+      if ($("current") && data.current_name) {
+        $("current").value = data.current_name;
       }
 
-      if ($("senderStatus") && !sending) {
-        $("senderStatus").textContent =
-          "No active message batch.";
-      } else if ($("senderStatus") && sending) {
-        $("senderStatus").textContent =
-          "Message batch is running.";
+      if ($("start")) {
+        $("start").disabled =
+          Boolean(data.running || data.sending);
       }
 
-      if ($("currentName")) {
-        $("currentName").textContent =
-          result.current_name || "—";
+      if ($("stop")) {
+        $("stop").disabled = !data.running;
       }
 
-      if ($("startBtn")) {
-        $("startBtn").disabled = running || sending;
-      }
-
-      if ($("stopBtn")) {
-        $("stopBtn").disabled = !running;
-      }
-
-      if ($("sendBatchBtn")) {
-        $("sendBatchBtn").disabled = running || sending;
-      }
-
-      if ($("stopSenderBtn")) {
-        $("stopSenderBtn").disabled = !sending;
-      }
-
-      renderLogs(result.logs || []);
-
-      if (!initialized) {
-        initialized = true;
-
-        if (selectedGroupId) {
-          loadSelectedGroup();
-        }
-      }
+      renderLogs(data.logs || []);
 
     } catch (error) {
-      console.error("State refresh failed:", error);
+      console.error(
+        "Group Locker state refresh failed:",
+        error
+      );
+
     } finally {
       polling = false;
     }
   }
 
-  // ----------------------------------------------------------
-  // EVENT HANDLERS
-  // ----------------------------------------------------------
+  // ---------------- EVENT BINDINGS ----------------
 
-  function bindEvents() {
-    $("addSessionBtn")?.addEventListener(
+  function bind() {
+    $("login")?.addEventListener(
       "click",
-      addSession
+      login
     );
 
-    $("loginBtn")?.addEventListener(
-      "click",
-      loginLegacy
-    );
-
-    $("logoutBtn")?.addEventListener(
+    $("logout")?.addEventListener(
       "click",
       logout
     );
 
-    $("addGroupBtn")?.addEventListener(
-      "click",
-      addGroup
-    );
-
-    $("saveConfigBtn")?.addEventListener(
-      "click",
-      saveGroup
-    );
-
-    $("selectedGroup")?.addEventListener(
-      "change",
-      event => {
-        selectedGroupId = event.target.value;
-
-        const group = selectedGroup();
-
-        selectedSessionId = group?.session_id || "";
-
-        renderGroups();
-        loadSelectedGroup();
-      }
-    );
-
-    $("groupSession")?.addEventListener(
-      "change",
-      event => {
-        selectedSessionId = event.target.value;
-      }
-    );
-
-    $("deleteGroupBtn")?.addEventListener(
-      "click",
-      deleteGroup
-    );
-
-    $("previewBtn")?.addEventListener(
-      "click",
-      updatePreview
-    );
-
-    $("copyBtn")?.addEventListener(
-      "click",
-      copyPreview
-    );
-
-    $("messages")?.addEventListener(
-      "input",
-      updatePreview
-    );
-
-    $("savePlannerBtn")?.addEventListener(
-      "click",
-      savePlanner
-    );
-
-    $("sendBatchBtn")?.addEventListener(
-      "click",
-      sendBatch
-    );
-
-    $("stopSenderBtn")?.addEventListener(
-      "click",
-      stopSender
-    );
-
-    $("startBtn")?.addEventListener(
+    $("start")?.addEventListener(
       "click",
       startMonitor
     );
 
-    $("stopBtn")?.addEventListener(
+    $("stop")?.addEventListener(
       "click",
       stopMonitor
     );
 
-    $("clearLogsBtn")?.addEventListener(
+    $("saveGroup")?.addEventListener(
       "click",
-      clearLogs
+      saveGroup
+    );
+
+    $("deleteGroup")?.addEventListener(
+      "click",
+      deleteGroup
+    );
+
+    $("accountPicker")?.addEventListener(
+      "change",
+      event => {
+        selectedSessionId = event.target.value;
+
+        if (
+          currentGroup() &&
+          currentGroup().session_id !== selectedSessionId
+        ) {
+          status(
+            "Selected account changed. Save the group to assign it to this account."
+          );
+        }
+      }
+    );
+
+    $("groupPicker")?.addEventListener(
+      "change",
+      event => {
+        selectedGroupId = event.target.value;
+        fillGroupForm();
+      }
+    );
+
+    $("sendBatch")?.addEventListener(
+      "click",
+      sendBatch
+    );
+
+    $("stopSending")?.addEventListener(
+      "click",
+      stopSending
     );
   }
 
-  // ----------------------------------------------------------
-  // INITIALIZATION
-  // ----------------------------------------------------------
+  // ---------------- INITIALIZATION ----------------
 
   async function initialize() {
-    bindEvents();
-
     try {
+      addCompatibilityControls();
+      bind();
+
       await loadSessions();
       await loadGroups();
       await refreshState();
 
-      showStatus(
-        "sessionStatus",
-        "Group Locker dashboard loaded."
-      );
+      status("Group Locker dashboard connected.");
 
     } catch (error) {
-      showStatus(
-        "sessionStatus",
-        "Dashboard error: " + error.message,
+      status(
+        `Dashboard error: ${error.message}`,
         true
       );
+
+      console.error(error);
     }
 
     window.setInterval(() => {
