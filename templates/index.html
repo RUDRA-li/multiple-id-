@@ -1,0 +1,249 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10131d">
+  <title>Group Locker</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="container">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">INSTAGRAM GROUP DASHBOARD</p>
+        <h1>Group Locker</h1>
+        <p class="muted">Manage one connected account, monitor a group title, and prepare messages.</p>
+      </div>
+      <div class="status-card">
+        <span class="status-label">Connected account</span>
+        <strong id="accountStatus">Not connected</strong>
+      </div>
+    </header>
+
+    <!-- ACCOUNT CONNECTION -->
+    <section class="panel" aria-labelledby="loginHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">ACCOUNT</p>
+          <h2 id="loginHeading">Instagram connection</h2>
+        </div>
+      </div>
+
+      <label for="sessionId">Session ID</label>
+      <input
+        id="sessionId"
+        type="password"
+        autocomplete="off"
+        placeholder="Paste your session ID"
+        spellcheck="false"
+      >
+
+      <div class="actions">
+        <button id="loginBtn" type="button">Connect account</button>
+        <button id="logoutBtn" class="secondary" type="button">
+          Disconnect
+        </button>
+      </div>
+
+      <p id="loginStatus" class="status-message" role="status" aria-live="polite"></p>
+      <p class="hint">
+        Treat your session ID like a password. Do not share it or commit it to a repository.
+      </p>
+    </section>
+
+    <!-- GROUP SETTINGS -->
+    <section class="panel" aria-labelledby="groupHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">GROUP SETTINGS</p>
+          <h2 id="groupHeading">Group title monitor</h2>
+        </div>
+        <span class="status-pill" id="monitorStatus">OFF</span>
+      </div>
+
+      <div class="field-grid">
+        <div>
+          <label for="threadId">Group thread ID</label>
+          <input
+            id="threadId"
+            type="text"
+            inputmode="numeric"
+            placeholder="Example: 123456789012345"
+          >
+        </div>
+
+        <div>
+          <label for="lockedName">Expected group name</label>
+          <input
+            id="lockedName"
+            type="text"
+            placeholder="Enter the group title"
+          >
+        </div>
+
+        <div>
+          <label for="interval">Check interval (seconds)</label>
+          <input
+            id="interval"
+            type="number"
+            min="1"
+            max="300"
+            value="15"
+          >
+        </div>
+      </div>
+
+      <div class="current-name">
+        <span class="muted">Current group name</span>
+        <strong id="currentName">—</strong>
+      </div>
+
+      <div class="actions">
+        <button id="saveConfigBtn" type="button" class="secondary">
+          Save settings
+        </button>
+        <button id="startBtn" type="button">Start monitor</button>
+        <button id="stopBtn" type="button" class="danger">
+          Stop monitor
+        </button>
+      </div>
+    </section>
+
+    <!-- MESSAGE PLANNER -->
+    <section class="panel" aria-labelledby="plannerHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">MESSAGE PREPARATION</p>
+          <h2 id="plannerHeading">Message planner</h2>
+        </div>
+      </div>
+
+      <label for="messages">Messages</label>
+      <textarea
+        id="messages"
+        rows="6"
+        placeholder="Hello everyone!&#10;How are you all?&#10;Good morning!"
+        spellcheck="true"
+      ></textarea>
+
+      <p class="hint">
+        Enter one message per line. The current backend reads newline-separated messages.
+      </p>
+
+      <div class="field-grid three-columns">
+        <div>
+          <label for="messageType">Message order</label>
+          <select id="messageType">
+            <option value="sequential">Sequential</option>
+            <option value="random">Random</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="minDelay">Minimum delay (seconds)</label>
+          <input
+            id="minDelay"
+            type="number"
+            min="1"
+            max="3600"
+            value="6"
+          >
+        </div>
+
+        <div>
+          <label for="maxDelay">Maximum delay (seconds)</label>
+          <input
+            id="maxDelay"
+            type="number"
+            min="1"
+            max="3600"
+            value="7"
+          >
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="savePlannerBtn" type="button">Save planner</button>
+        <button id="previewBtn" type="button" class="secondary">
+          Preview order
+        </button>
+        <button id="copyBtn" type="button" class="secondary">
+          Copy messages
+        </button>
+      </div>
+
+      <p id="plannerStatus" class="status-message" role="status" aria-live="polite"></p>
+
+      <div class="preview-box">
+        <h3>Message preview</h3>
+        <pre id="messagePreview">Enter messages to preview.</pre>
+      </div>
+    </section>
+
+    <!-- PREPARED BATCH -->
+    <section class="panel" aria-labelledby="sendHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">REVIEW</p>
+          <h2 id="sendHeading">Prepared batch</h2>
+        </div>
+        <span class="status-pill" id="senderStatus">Sender idle.</span>
+      </div>
+
+      <p class="hint">
+        Review and copy the prepared text before sending it yourself in Instagram.
+        Automated/repeating sending is not enabled in this dashboard.
+      </p>
+
+      <pre id="sendBatchPreview">Enter messages in the planner to prepare a batch.</pre>
+
+      <div class="actions">
+        <button
+          id="sendBatchBtn"
+          type="button"
+          disabled
+          title="Automated sending is disabled"
+        >
+          Automated sending disabled
+        </button>
+
+        <button
+          id="stopSenderBtn"
+          type="button"
+          class="danger"
+          disabled
+        >
+          Stop sender
+        </button>
+      </div>
+    </section>
+
+    <!-- LIVE LOGS -->
+    <section class="panel" aria-labelledby="logsHeading">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">ACTIVITY</p>
+          <h2 id="logsHeading">Live logs</h2>
+        </div>
+
+        <button id="clearLogsBtn" type="button" class="secondary small">
+          Clear logs
+        </button>
+      </div>
+
+      <div id="liveLogs" class="logs" aria-live="polite">
+        <p>Waiting for activity...</p>
+      </div>
+    </section>
+
+    <footer class="footer muted">
+      Use only accounts and groups you are authorized to access.
+      Keep credentials private.
+    </footer>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</body>
+</html>
