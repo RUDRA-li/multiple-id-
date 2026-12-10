@@ -4,14 +4,9 @@ services:
     name: group-locker
     runtime: python
     plan: free
-
     buildCommand: pip install -r requirements.txt
-
     startCommand: gunicorn app:app
-
     healthCheckPath: /health
-
-    autoDeploy: true
 
     envVars:
       - key: PYTHON_VERSION
@@ -19,6 +14,9 @@ services:
 
       - key: CONFIG_FILE
         value: /var/data/config.json
+
+      - key: PYTHONUNBUFFERED
+        value: "1"
 
     disk:
       name: group-locker-data
