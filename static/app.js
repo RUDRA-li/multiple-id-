@@ -1,58 +1,813 @@
-'use strict';
-const $ = id => document.getElementById(id);
-async function api(url, data) {
-  const r = await fetch(url, {method: data === undefined ? 'GET' : 'POST', headers: {'Content-Type':'application/json'}, body: data === undefined ? undefined : JSON.stringify(data)});
-  const j = await r.json(); if (!r.ok || j.ok === false) throw new Error(j.error || 'Request failed'); return j;
-}
-function status(id, msg) { if ($(id)) $(id).textContent = msg; }
-function renderAccounts(accounts, selected) {
-  const s = $('accountSelect'); s.replaceChildren();
-  const empty = document.createElement('option'); empty.value=''; empty.textContent=accounts.length?'Choose account':'No connected accounts'; s.append(empty);
-  accounts.forEach(name => { const o=document.createElement('option'); o.value=name; o.textContent='@'+name; s.append(o); });
-  s.value = selected || '';
-  status('accountStatus', selected ? '@'+selected : 'Not connected');
-}
-function renderLogs(logs) { const box=$('liveLogs'); box.replaceChildren(); if(!logs.length){box.textContent='Waiting for activity...';return;} logs.forEach(x=>{const p=document.createElement('p');p.textContent=`[${x.time}] ${x.message}`;box.append(p);}); box.scrollTop=box.scrollHeight; }
-function getMessages(){return $('messages').value.split(/[\n,]/).map(x=>x.trim()).filter(Boolean);}
-function preview(){const m=getMessages();$('messagePreview').textContent=m.length?m.map((x,i)=>`${i+1}. ${x}`).join('\n'):'Enter messages to preview.';$('sendBatchPreview').textContent=m.slice(0,5).map((x,i)=>`${i+1}. ${x}`).join('\n')||'Enter messages to prepare a batch.';}
-async function login(){const sid=$('sessionId').value.trim();if(!sid)return status('loginStatus','Enter a session ID.');$('loginBtn').disabled=true;try{const r=await api('/api/login',{sessionid:sid});$('sessionId').value='';status('loginStatus',`Connected @${r.account}.`);await refresh();}catch(e){status('loginStatus',e.message);}finally{$('loginBtn').disabled=false;}}
-async function logout(){try{await api('/api/logout',{account:$('accountSelect').value});status('loginStatus','Account disconnected.');await refresh();}catch(e){status('loginStatus',e.message);}}
-async function saveGroups(){try{const r=await api('/api/config',{thread_ids:$('threadIds').value,locked_names:$('lockedNames').value,interval:Number($('interval').value)});status('groupStatus',`${r.count} group(s) saved. IDs and names are paired by position.`);return true;}catch(e){status('groupStatus',e.message);return false;}}
-async function savePlanner(){try{const r=await api('/api/planner',{messages:$('messages').value,message_type:$('messageType').value,min_delay:Number($('minDelay').value),max_delay:Number($('maxDelay').value)});status('plannerStatus',`${r.count} message template(s) saved.`);}catch(e){status('plannerStatus',e.message);}}
-async function start(){if(!await saveGroups())return;try{await api('/api/start',{});status('monitorStatus','ON');await refresh();}catch(e){status('monitorStatus',e.message);}}
-async function stop(){try{await api('/api/stop',{});status('monitorStatus','OFF');await refresh();}catch(e){status('monitorStatus',e.message);}}
-let loadedAccountConfig = Symbol('not-loaded');
-async function refresh(){
-  try {
-    const [s,c] = await Promise.all([api('/api/state'), api('/api/config')]);
-    renderAccounts(s.accounts || [], s.active_account);
-    status('monitorStatus', s.monitor_running ? 'ON' : 'OFF');
-    const accountKey = s.active_account || '';
-    // Only replace editable fields when the selected account changes, not on every poll.
-    if (loadedAccountConfig !== accountKey) {
-      $('interval').value = c.interval || 15;
-      $('threadIds').value = (c.groups || []).map(g => g.thread_id).join(', ');
-      $('lockedNames').value = (c.groups || []).map(g => g.locked_name).join(', ');
-      const p = c.planner || {};
-      $('messages').value = (p.messages || []).join('\n');
-      $('messageType').value = p.message_type || 'sequential';
-      $('minDelay').value = p.min_delay || 6;
-      $('maxDelay').value = p.max_delay || 7;
-      loadedAccountConfig = accountKey;
-      preview();
+
+"use strict";
+
+// ==================================================
+// API HELPER
+// ==================================================
+
+const $ = (id) => document.getElementById(id);
+
+async function api(url, data = undefined) {
+    const options = {
+        method: data === undefined ? "GET" : "POST",
+        headers: {
+            "Content-Type": "application/json"
+        }
+    };
+
+    if (data !== undefined) {
+        options.body = JSON.stringify(data);
     }
-    const names = Object.entries(s.current_names || {});
-    $('currentNames').textContent = names.length ? names.map(([id,n]) => `${id}: ${n}`).join('\n') : '—';
-    renderLogs(s.logs || []);
-  } catch(e) { console.error(e); }
+
+    const response = await fetch(url, options);
+
+    let result;
+
+    try {
+        result = await response.json();
+    } catch {
+        throw new Error("Server returned an invalid response.");
+    }
+
+    if (!response.ok || result.ok === false) {
+        throw new Error(result.error || "Request failed.");
+    }
+
+    return result;
 }
 
-async function selectAccount(){try{await api('/api/account/select',{account:$('accountSelect').value});status('loginStatus','Active account switched.');await refresh();}catch(e){status('loginStatus',e.message);}}
-async function copyMessages(){try{await navigator.clipboard.writeText(getMessages().join('\n'));status('plannerStatus','Copied message templates.');}catch(e){status('plannerStatus','Clipboard permission unavailable.');}}
-async function clearLogs(){await api('/api/logs/clear',{});renderLogs([]);}
-document.addEventListener('DOMContentLoaded',()=>{
- $('loginBtn').addEventListener('click',login);$('logoutBtn').addEventListener('click',logout);$('accountSelect').addEventListener('change',selectAccount);
- $('saveConfigBtn').addEventListener('click',saveGroups);$('startBtn').addEventListener('click',start);$('stopBtn').addEventListener('click',stop);
- $('savePlannerBtn').addEventListener('click',savePlanner);$('previewBtn').addEventListener('click',preview);$('copyBtn').addEventListener('click',copyMessages);$('messages').addEventListener('input',preview);$('clearLogsBtn').addEventListener('click',clearLogs);
- refresh();setInterval(refresh,3000);
-});
+
+// ==================================================
+// STATUS HELPER
+// ==================================================
+
+function setStatus(id, message) {
+    const element = $(id);
+
+    if (element) {
+        element.textContent = message;
+    }
+}
+
+
+// ==================================================
+// MESSAGE HELPERS
+// ==================================================
+
+function getMessages() {
+    const element = $("messages");
+
+    if (!element) return [];
+
+    return element.value
+        .split(/\r?\n/)
+        .map(message => message.trim())
+        .filter(message => message.length > 0);
+}
+
+
+function showPreview(messages) {
+    const preview = $("messagePreview");
+
+    if (!preview) return;
+
+    if (!messages.length) {
+        preview.textContent = "Enter messages to preview.";
+        return;
+    }
+
+    preview.textContent = messages
+        .map((message, index) => `${index + 1}. ${message}`)
+        .join("\n");
+}
+
+
+function updateBatchPreview() {
+    const messages = getMessages().slice(0, 5);
+    const preview = $("sendBatchPreview");
+
+    if (!preview) return;
+
+    if (!messages.length) {
+        preview.textContent =
+            "Enter messages in the planner to prepare a batch.";
+        return;
+    }
+
+    preview.textContent = messages
+        .map((message, index) => `${index + 1}. ${message}`)
+        .join("\n");
+}
+
+
+// ==================================================
+// INSTAGRAM LOGIN
+// ==================================================
+
+async function login() {
+    const sessionInput = $("sessionId");
+
+    if (!sessionInput) return;
+
+    const sessionid = sessionInput.value.trim();
+
+    if (!sessionid) {
+        setStatus("loginStatus", "Enter your session ID first.");
+        return;
+    }
+
+    const button = $("loginBtn");
+
+    if (button) button.disabled = true;
+
+    setStatus("loginStatus", "Connecting to Instagram...");
+
+    try {
+        const result = await api("/api/login", {
+            sessionid: sessionid
+        });
+
+        setStatus(
+            "loginStatus",
+            `Connected successfully as @${result.account}`
+        );
+
+        sessionInput.value = "";
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "loginStatus",
+            `Login failed: ${error.message}`
+        );
+
+    } finally {
+        if (button) button.disabled = false;
+    }
+}
+
+
+async function logout() {
+    const confirmed = window.confirm(
+        "Are you sure you want to log out?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+        await api("/api/logout", {});
+
+        setStatus(
+            "loginStatus",
+            "Logged out successfully."
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("loginStatus", error.message);
+    }
+}
+
+
+// ==================================================
+// GROUP CONFIGURATION
+// ==================================================
+
+async function saveConfig() {
+    const threadId = $("threadId").value.trim();
+    const lockedName = $("lockedName").value.trim();
+
+    const minInterval = Number(
+        $("minNameInterval").value
+    );
+
+    const maxInterval = Number(
+        $("maxNameInterval").value
+    );
+
+    if (!threadId) {
+        setStatus(
+            "loginStatus",
+            "Enter a group Thread ID."
+        );
+        return false;
+    }
+
+    if (!/^\d+$/.test(threadId)) {
+        setStatus(
+            "loginStatus",
+            "Group Thread ID must contain digits only."
+        );
+        return false;
+    }
+
+    if (!lockedName) {
+        setStatus(
+            "loginStatus",
+            "Enter a locked group name."
+        );
+        return false;
+    }
+
+    if (
+        !Number.isInteger(minInterval) ||
+        !Number.isInteger(maxInterval) ||
+        minInterval < 1 ||
+        maxInterval > 300 ||
+        maxInterval < 1 ||
+        minInterval > maxInterval
+    ) {
+        setStatus(
+            "loginStatus",
+            "Name change delays must be between 1 and 300 seconds, with minimum no greater than maximum."
+        );
+        return false;
+    }
+
+    try {
+        await api("/api/config", {
+            thread_id: threadId,
+            locked_name: lockedName,
+            min_interval: minInterval,
+            max_interval: maxInterval
+        });
+
+        setStatus(
+            "loginStatus",
+            "Group settings saved successfully."
+        );
+
+        return true;
+
+    } catch (error) {
+        setStatus("loginStatus", error.message);
+        return false;
+    }
+}
+
+
+// ==================================================
+// MESSAGE PLANNER
+// ==================================================
+
+async function savePlanner() {
+    const messages = getMessages();
+
+    const mode = $("messageType").value;
+
+    const minDelay = Number(
+        $("minDelay").value
+    );
+
+    const maxDelay = Number(
+        $("maxDelay").value
+    );
+
+    if (!messages.length) {
+        setStatus(
+            "plannerStatus",
+            "Enter at least one message."
+        );
+        return false;
+    }
+
+    if (messages.length > 100) {
+        setStatus(
+            "plannerStatus",
+            "You can save a maximum of 100 messages."
+        );
+        return false;
+    }
+
+    if (messages.some(message => message.length > 1000)) {
+        setStatus(
+            "plannerStatus",
+            "Each message must be 1000 characters or fewer."
+        );
+        return false;
+    }
+
+    if (!["random", "sequential"].includes(mode)) {
+        setStatus(
+            "plannerStatus",
+            "Invalid message type."
+        );
+        return false;
+    }
+
+    if (
+        !Number.isInteger(minDelay) ||
+        !Number.isInteger(maxDelay) ||
+        minDelay < 1 ||
+        maxDelay > 3600 ||
+        maxDelay < 1 ||
+        minDelay > maxDelay
+    ) {
+        setStatus(
+            "plannerStatus",
+            "Check your delay values. Minimum must be less than or equal to maximum."
+        );
+        return false;
+    }
+
+    try {
+        const result = await api("/api/planner", {
+            messages: messages,
+            message_type: mode,
+            min_delay: minDelay,
+            max_delay: maxDelay
+        });
+
+        setStatus(
+            "plannerStatus",
+            `${result.count} message(s) saved successfully.`
+        );
+
+        updateBatchPreview();
+
+        return true;
+
+    } catch (error) {
+        setStatus(
+            "plannerStatus",
+            error.message
+        );
+
+        return false;
+    }
+}
+
+
+// ==================================================
+// MESSAGE PREVIEW
+// ==================================================
+
+function previewMessages() {
+    let messages = getMessages();
+
+    if (!messages.length) {
+        showPreview([]);
+        return;
+    }
+
+    if ($("messageType").value === "random") {
+        messages = [...messages];
+
+        // Fisher-Yates shuffle.
+        for (let i = messages.length - 1; i > 0; i--) {
+            const j = Math.floor(
+                Math.random() * (i + 1)
+            );
+
+            [messages[i], messages[j]] =
+                [messages[j], messages[i]];
+        }
+    }
+
+    showPreview(messages);
+}
+
+
+// ==================================================
+// COPY MESSAGES
+// ==================================================
+
+async function copyMessages() {
+    const messages = getMessages();
+
+    if (!messages.length) {
+        setStatus(
+            "plannerStatus",
+            "No messages to copy."
+        );
+        return;
+    }
+
+    try {
+        await navigator.clipboard.writeText(
+            messages.join("\n")
+        );
+
+        setStatus(
+            "plannerStatus",
+            "Messages copied to clipboard."
+        );
+
+    } catch (error) {
+        setStatus(
+            "plannerStatus",
+            "Clipboard access failed. Check browser permissions."
+        );
+    }
+}
+
+
+// ==================================================
+// GROUP MONITOR CONTROLS
+// ==================================================
+
+async function startMonitor() {
+    const saved = await saveConfig();
+
+    if (!saved) return;
+
+    try {
+        await api("/api/start", {});
+
+        setStatus(
+            "monitorStatus",
+            "ON"
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "monitorStatus",
+            error.message
+        );
+    }
+}
+
+
+async function stopMonitor() {
+    try {
+        await api("/api/stop", {});
+
+        setStatus(
+            "monitorStatus",
+            "Stop requested..."
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "monitorStatus",
+            error.message
+        );
+    }
+}
+
+
+// ==================================================
+// MESSAGE SENDER
+// ==================================================
+
+async function sendBatch() {
+    const messages = getMessages().slice(0, 5);
+
+    if (!messages.length) {
+        setStatus(
+            "senderStatus",
+            "Enter messages first."
+        );
+        return;
+    }
+
+    if (!$("threadId").value.trim()) {
+        setStatus(
+            "senderStatus",
+            "Enter and save a group Thread ID first."
+        );
+        return;
+    }
+
+    const confirmed = window.confirm(
+        "SEND CONFIRMATION\n\n" +
+        `You are about to send ${messages.length} message(s).\n\n` +
+        messages
+            .map(
+                (message, index) =>
+                    `${index + 1}. ${message}`
+            )
+            .join("\n\n") +
+        "\n\nContinue?"
+    );
+
+    if (!confirmed) {
+        setStatus(
+            "senderStatus",
+            "Sending cancelled."
+        );
+        return;
+    }
+
+    // Save planner settings before sending.
+    const saved = await savePlanner();
+
+    if (!saved) return;
+
+    try {
+        const result = await api(
+            "/api/send/start",
+            {
+                messages: messages
+            }
+        );
+
+        setStatus(
+            "senderStatus",
+            `Batch started. ${result.count} message(s) queued.`
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "senderStatus",
+            error.message
+        );
+    }
+}
+
+
+async function stopSender() {
+    try {
+        await api(
+            "/api/send/stop",
+            {}
+        );
+
+        setStatus(
+            "senderStatus",
+            "Stop requested..."
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "senderStatus",
+            error.message
+        );
+    }
+}
+
+
+// ==================================================
+// LIVE LOGS
+// ==================================================
+
+function renderLogs(logs) {
+    const container = $("liveLogs");
+
+    if (!container) return;
+
+    container.replaceChildren();
+
+    if (!logs || logs.length === 0) {
+        const empty = document.createElement("p");
+
+        empty.textContent = "Waiting for activity...";
+
+        container.appendChild(empty);
+
+        return;
+    }
+
+    logs.forEach(entry => {
+        const line = document.createElement("p");
+
+        line.textContent =
+            `[${entry.time || "--:--:--"}] ${entry.message || ""}`;
+
+        container.appendChild(line);
+    });
+
+    container.scrollTop = container.scrollHeight;
+}
+
+
+async function clearLogs() {
+    try {
+        await api(
+            "/api/logs/clear",
+            {}
+        );
+
+        lastLogs = "";
+
+        renderLogs([]);
+
+    } catch (error) {
+        console.error(
+            "Could not clear logs:",
+            error
+        );
+    }
+}
+
+
+// ==================================================
+// DASHBOARD REFRESH
+// ==================================================
+
+let initialized = false;
+let lastLogs = "";
+let refreshInProgress = false;
+
+
+async function refreshState() {
+    if (refreshInProgress) return;
+
+    refreshInProgress = true;
+
+    try {
+        const result = await api("/api/state");
+
+        // Load saved configuration once.
+        if (!initialized) {
+            const config = await api("/api/config");
+
+            $("threadId").value =
+                config.thread_id || "";
+
+            $("lockedName").value =
+                config.locked_name || "";
+
+            $("minNameInterval").value =
+                config.min_interval || 10;
+
+            $("maxNameInterval").value =
+                config.max_interval || 20;
+
+            const planner = config.planner || {};
+
+            $("messages").value =
+                (planner.messages || []).join("\n");
+
+            $("messageType").value =
+                planner.message_type || "sequential";
+
+            $("minDelay").value =
+                planner.min_delay || 6;
+
+            $("maxDelay").value =
+                planner.max_delay || 7;
+
+            showPreview(getMessages());
+
+            updateBatchPreview();
+
+            initialized = true;
+        }
+
+        // Instagram account status.
+        setStatus(
+            "accountStatus",
+            result.account || "Not connected"
+        );
+
+        // Group monitor status.
+        setStatus(
+            "monitorStatus",
+            result.monitor_running ? "ON" : "OFF"
+        );
+
+        // Current group name.
+        setStatus(
+            "currentName",
+            result.current_name || "—"
+        );
+
+        // Message sender status.
+        setStatus(
+            "senderStatus",
+            result.sender_running
+                ? "Batch sending in progress..."
+                : "Sender idle."
+        );
+
+        // Live logs.
+        const logs = result.logs || [];
+
+        const signature = JSON.stringify(logs);
+
+        if (signature !== lastLogs) {
+            renderLogs(logs);
+            lastLogs = signature;
+        }
+
+    } catch (error) {
+        console.error(
+            "Dashboard refresh error:",
+            error
+        );
+
+    } finally {
+        refreshInProgress = false;
+    }
+}
+
+
+// ==================================================
+// EVENT LISTENERS
+// ==================================================
+
+function initializeDashboard() {
+
+    // Login and logout.
+    $("loginBtn")?.addEventListener(
+        "click",
+        login
+    );
+
+    $("logoutBtn")?.addEventListener(
+        "click",
+        logout
+    );
+
+
+    // Group configuration.
+    $("saveConfigBtn")?.addEventListener(
+        "click",
+        saveConfig
+    );
+
+    $("startBtn")?.addEventListener(
+        "click",
+        startMonitor
+    );
+
+    $("stopBtn")?.addEventListener(
+        "click",
+        stopMonitor
+    );
+
+
+    // Message planner.
+    $("savePlannerBtn")?.addEventListener(
+        "click",
+        savePlanner
+    );
+
+    $("previewBtn")?.addEventListener(
+        "click",
+        previewMessages
+    );
+
+    $("copyBtn")?.addEventListener(
+        "click",
+        copyMessages
+    );
+
+
+    // Message sender.
+    $("sendBatchBtn")?.addEventListener(
+        "click",
+        sendBatch
+    );
+
+    $("stopSenderBtn")?.addEventListener(
+        "click",
+        stopSender
+    );
+
+
+    // Live logs.
+    $("clearLogsBtn")?.addEventListener(
+        "click",
+        clearLogs
+    );
+
+
+    // Update message preview while typing.
+    $("messages")?.addEventListener(
+        "input",
+        () => {
+            showPreview(getMessages());
+            updateBatchPreview();
+        }
+    );
+
+
+    // Preview when message type changes.
+    $("messageType")?.addEventListener(
+        "change",
+        previewMessages
+    );
+
+
+    // Initial dashboard load.
+    refreshState();
+
+
+    // Refresh status and logs every 2.5 seconds.
+    window.setInterval(
+        refreshState,
+        2500
+    );
+}
+
+
+// ==================================================
+// START APPLICATION
+// ==================================================
+
+document.addEventListener(
+    "DOMContentLoaded",
+    initializeDashboard
+);
