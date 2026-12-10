@@ -1,25 +1,45 @@
 
 "use strict";
 
-// ==================================================
-// API HELPER
-// ==================================================
+/* =========================================
+   GROUP LOCKER - MULTI SESSION DASHBOARD
+========================================= */
 
-const $ = (id) => document.getElementById(id);
+const API = "";
 
-async function api(url, data = undefined) {
-    const options = {
-        method: data === undefined ? "GET" : "POST",
+let sessions = [];
+let groups = [];
+
+let selectedSessionId = "";
+let selectedGroupId = "";
+
+let state = {
+    monitor_running: false,
+    sender_running: false,
+    active_session: null,
+    active_group: null,
+    current_name: null,
+    logs: []
+};
+
+let refreshTimer = null;
+
+
+/* =========================================
+   API HELPERS
+========================================= */
+
+async function api(url, options = {}) {
+    const response = await fetch(API + url, {
+        method: options.method || "GET",
         headers: {
-            "Content-Type": "application/json"
-        }
-    };
-
-    if (data !== undefined) {
-        options.body = JSON.stringify(data);
-    }
-
-    const response = await fetch(url, options);
+            "Content-Type": "application/json",
+            ...(options.headers || {})
+        },
+        body: options.body !== undefined
+            ? JSON.stringify(options.body)
+            : undefined
+    });
 
     let result;
 
@@ -29,118 +49,210 @@ async function api(url, data = undefined) {
         throw new Error("Server returned an invalid response.");
     }
 
-    if (!response.ok || result.ok === false) {
-        throw new Error(result.error || "Request failed.");
+    if (!response.ok || result.success === false) {
+        throw new Error(
+            result.error || result.message || "Request failed."
+        );
     }
 
     return result;
 }
 
 
-// ==================================================
-// STATUS HELPER
-// ==================================================
+function showStatus(elementId, message, success = true) {
+    const element = document.getElementById(elementId);
 
-function setStatus(id, message) {
-    const element = $(id);
+    if (!element) return;
+
+    element.textContent = message;
+    element.classList.remove("success", "error");
+
+    element.classList.add(success ? "success" : "error");
+}
+
+
+function getElement(id) {
+    return document.getElementById(id);
+}
+
+
+function getValue(id) {
+    return getElement(id)?.value?.trim() || "";
+}
+
+
+function setValue(id, value) {
+    const element = getElement(id);
 
     if (element) {
-        element.textContent = message;
+        element.value = value ?? "";
     }
 }
 
 
-// ==================================================
-// MESSAGE HELPERS
-// ==================================================
+function setText(id, value) {
+    const element = getElement(id);
 
-function getMessages() {
-    const element = $("messages");
-
-    if (!element) return [];
-
-    return element.value
-        .split(/\r?\n/)
-        .map(message => message.trim())
-        .filter(message => message.length > 0);
+    if (element) {
+        element.textContent = value ?? "";
+    }
 }
 
 
-function showPreview(messages) {
-    const preview = $("messagePreview");
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[char]);
+}
 
-    if (!preview) return;
 
-    if (!messages.length) {
-        preview.textContent = "Enter messages to preview.";
+/* =========================================
+   SESSION MANAGEMENT
+========================================= */
+
+async function loadSessions() {
+    const result = await api("/api/sessions");
+
+    sessions = result.sessions || [];
+
+    renderSessions();
+    updateSessionSelectors();
+
+    if (
+        selectedSessionId &&
+        !sessions.some(item => item.id === selectedSessionId)
+    ) {
+        selectedSessionId = "";
+    }
+
+    if (!selectedSessionId && sessions.length) {
+        selectedSessionId = sessions[0].id;
+    }
+
+    updateSessionSelectors();
+}
+
+
+function renderSessions() {
+    const container = getElement("sessionList");
+
+    if (!container) return;
+
+    if (!sessions.length) {
+        container.innerHTML = `
+            <p class="empty-state">No Instagram sessions connected.</p>
+        `;
         return;
     }
 
-    preview.textContent = messages
-        .map((message, index) => `${index + 1}. ${message}`)
-        .join("\n");
+    container.innerHTML = sessions.map(session => `
+        <div class="session-card"
+             data-session-id="${escapeHTML(session.id)}">
+
+            <div class="session-info">
+                <strong>${escapeHTML(session.name)}</strong>
+                <span class="${session.connected ? "success" : "error"}">
+                    ${session.connected ? "Connected" : "Disconnected"}
+                </span>
+            </div>
+
+            <div class="session-actions">
+                <button type="button"
+                    class="select-session-btn"
+                    data-action="select-session"
+                    data-id="${escapeHTML(session.id)}">
+                    Select
+                </button>
+
+                <button type="button"
+                    class="remove-session-btn"
+                    data-action="remove-session"
+                    data-id="${escapeHTML(session.id)}">
+                    Remove
+                </button>
+            </div>
+        </div>
+    `).join("");
 }
 
 
-function updateBatchPreview() {
-    const messages = getMessages().slice(0, 5);
-    const preview = $("sendBatchPreview");
+function updateSessionSelectors() {
+    const selectors = [
+        getElement("groupSession"),
+        getElement("selectedSession")
+    ];
 
-    if (!preview) return;
+    selectors.forEach(select => {
+        if (!select) return;
 
-    if (!messages.length) {
-        preview.textContent =
-            "Enter messages in the planner to prepare a batch.";
-        return;
-    }
+        const previous = select.value;
 
-    preview.textContent = messages
-        .map((message, index) => `${index + 1}. ${message}`)
-        .join("\n");
+        select.innerHTML = `
+            <option value="">Select Instagram session</option>
+            ${sessions.map(session => `
+                <option value="${escapeHTML(session.id)}">
+                    ${escapeHTML(session.name)}
+                    ${session.connected ? " (Connected)" : ""}
+                </option>
+            `).join("")}
+        `;
+
+        if (sessions.some(session => session.id === previous)) {
+            select.value = previous;
+        } else if (
+            sessions.some(session => session.id === selectedSessionId)
+        ) {
+            select.value = selectedSessionId;
+        }
+    });
 }
 
 
-// ==================================================
-// INSTAGRAM LOGIN
-// ==================================================
+async function addSession() {
+    const name = getValue("sessionName");
+    const sessionId = getValue("sessionId");
 
-async function login() {
-    const sessionInput = $("sessionId");
-
-    if (!sessionInput) return;
-
-    const sessionid = sessionInput.value.trim();
-
-    if (!sessionid) {
-        setStatus("loginStatus", "Enter your session ID first.");
+    if (!sessionId) {
+        showStatus(
+            "sessionStatus",
+            "Enter an Instagram session ID.",
+            false
+        );
         return;
     }
 
-    const button = $("loginBtn");
+    const button = getElement("addSessionBtn");
 
     if (button) button.disabled = true;
 
-    setStatus("loginStatus", "Connecting to Instagram...");
-
     try {
-        const result = await api("/api/login", {
-            sessionid: sessionid
+        const result = await api("/api/sessions", {
+            method: "POST",
+            body: {
+                name,
+                session_id: sessionId
+            }
         });
 
-        setStatus(
-            "loginStatus",
-            `Connected successfully as @${result.account}`
+        setValue("sessionName", "");
+        setValue("sessionId", "");
+
+        selectedSessionId = result.session.id;
+
+        await loadSessions();
+        await loadGroups();
+
+        showStatus(
+            "sessionStatus",
+            "Instagram session connected successfully."
         );
-
-        sessionInput.value = "";
-
-        await refreshState();
 
     } catch (error) {
-        setStatus(
-            "loginStatus",
-            `Login failed: ${error.message}`
-        );
+        showStatus("sessionStatus", error.message, false);
 
     } finally {
         if (button) button.disabled = false;
@@ -148,434 +260,530 @@ async function login() {
 }
 
 
-async function logout() {
-    const confirmed = window.confirm(
-        "Are you sure you want to log out?"
-    );
-
-    if (!confirmed) return;
-
-    try {
-        await api("/api/logout", {});
-
-        setStatus(
-            "loginStatus",
-            "Logged out successfully."
-        );
-
-        await refreshState();
-
-    } catch (error) {
-        setStatus("loginStatus", error.message);
-    }
-}
-
-
-// ==================================================
-// GROUP CONFIGURATION
-// ==================================================
-
-async function saveConfig() {
-    const threadId = $("threadId").value.trim();
-    const lockedName = $("lockedName").value.trim();
-
-    const minInterval = Number(
-        $("minNameInterval").value
-    );
-
-    const maxInterval = Number(
-        $("maxNameInterval").value
-    );
-
-    if (!threadId) {
-        setStatus(
-            "loginStatus",
-            "Enter a group Thread ID."
-        );
-        return false;
-    }
-
-    if (!/^\d+$/.test(threadId)) {
-        setStatus(
-            "loginStatus",
-            "Group Thread ID must contain digits only."
-        );
-        return false;
-    }
-
-    if (!lockedName) {
-        setStatus(
-            "loginStatus",
-            "Enter a locked group name."
-        );
-        return false;
-    }
-
-    if (
-        !Number.isInteger(minInterval) ||
-        !Number.isInteger(maxInterval) ||
-        minInterval < 1 ||
-        maxInterval > 300 ||
-        maxInterval < 1 ||
-        minInterval > maxInterval
-    ) {
-        setStatus(
-            "loginStatus",
-            "Name change delays must be between 1 and 300 seconds, with minimum no greater than maximum."
-        );
-        return false;
-    }
-
-    try {
-        await api("/api/config", {
-            thread_id: threadId,
-            locked_name: lockedName,
-            min_interval: minInterval,
-            max_interval: maxInterval
-        });
-
-        setStatus(
-            "loginStatus",
-            "Group settings saved successfully."
-        );
-
-        return true;
-
-    } catch (error) {
-        setStatus("loginStatus", error.message);
-        return false;
-    }
-}
-
-
-// ==================================================
-// MESSAGE PLANNER
-// ==================================================
-
-async function savePlanner() {
-    const messages = getMessages();
-
-    const mode = $("messageType").value;
-
-    const minDelay = Number(
-        $("minDelay").value
-    );
-
-    const maxDelay = Number(
-        $("maxDelay").value
-    );
-
-    if (!messages.length) {
-        setStatus(
-            "plannerStatus",
-            "Enter at least one message."
-        );
-        return false;
-    }
-
-    if (messages.length > 100) {
-        setStatus(
-            "plannerStatus",
-            "You can save a maximum of 100 messages."
-        );
-        return false;
-    }
-
-    if (messages.some(message => message.length > 1000)) {
-        setStatus(
-            "plannerStatus",
-            "Each message must be 1000 characters or fewer."
-        );
-        return false;
-    }
-
-    if (!["random", "sequential"].includes(mode)) {
-        setStatus(
-            "plannerStatus",
-            "Invalid message type."
-        );
-        return false;
-    }
-
-    if (
-        !Number.isInteger(minDelay) ||
-        !Number.isInteger(maxDelay) ||
-        minDelay < 1 ||
-        maxDelay > 3600 ||
-        maxDelay < 1 ||
-        minDelay > maxDelay
-    ) {
-        setStatus(
-            "plannerStatus",
-            "Check your delay values. Minimum must be less than or equal to maximum."
-        );
-        return false;
-    }
-
-    try {
-        const result = await api("/api/planner", {
-            messages: messages,
-            message_type: mode,
-            min_delay: minDelay,
-            max_delay: maxDelay
-        });
-
-        setStatus(
-            "plannerStatus",
-            `${result.count} message(s) saved successfully.`
-        );
-
-        updateBatchPreview();
-
-        return true;
-
-    } catch (error) {
-        setStatus(
-            "plannerStatus",
-            error.message
-        );
-
-        return false;
-    }
-}
-
-
-// ==================================================
-// MESSAGE PREVIEW
-// ==================================================
-
-function previewMessages() {
-    let messages = getMessages();
-
-    if (!messages.length) {
-        showPreview([]);
+async function removeSession(sessionId) {
+    if (!confirm(
+        "Remove this Instagram session and its saved group configurations?"
+    )) {
         return;
     }
 
-    if ($("messageType").value === "random") {
-        messages = [...messages];
+    try {
+        await api(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+            method: "DELETE"
+        });
 
-        // Fisher-Yates shuffle.
-        for (let i = messages.length - 1; i > 0; i--) {
-            const j = Math.floor(
-                Math.random() * (i + 1)
-            );
-
-            [messages[i], messages[j]] =
-                [messages[j], messages[i]];
+        if (selectedSessionId === sessionId) {
+            selectedSessionId = "";
         }
-    }
 
-    showPreview(messages);
+        await loadSessions();
+        await loadGroups();
+
+        showStatus("sessionStatus", "Session removed.");
+
+    } catch (error) {
+        showStatus("sessionStatus", error.message, false);
+    }
 }
 
 
-// ==================================================
-// COPY MESSAGES
-// ==================================================
+/* =========================================
+   GROUP MANAGEMENT
+========================================= */
+
+async function loadGroups() {
+    const result = await api("/api/groups");
+
+    groups = result.groups || [];
+
+    renderGroups();
+
+    if (
+        selectedGroupId &&
+        !groups.some(group => group.id === selectedGroupId)
+    ) {
+        selectedGroupId = "";
+    }
+
+    if (!selectedGroupId && groups.length) {
+        selectedGroupId = groups[0].id;
+    }
+
+    updateGroupSelectors();
+    loadSelectedGroup();
+}
+
+
+function renderGroups() {
+    const container = getElement("groupList");
+
+    if (!container) return;
+
+    if (!groups.length) {
+        container.innerHTML = `
+            <p class="empty-state">No groups configured yet.</p>
+        `;
+        return;
+    }
+
+    container.innerHTML = groups.map(group => `
+        <div class="group-card ${
+            group.id === selectedGroupId ? "selected" : ""
+        }">
+
+            <div class="group-info">
+                <strong>${escapeHTML(group.locked_name)}</strong>
+
+                <span>
+                    Thread ID: ${escapeHTML(group.thread_id)}
+                </span>
+
+                <small>
+                    Session: ${escapeHTML(group.session_name)}
+                </small>
+            </div>
+
+            <div class="group-actions">
+                <button type="button"
+                    data-action="select-group"
+                    data-id="${escapeHTML(group.id)}">
+                    Open
+                </button>
+
+                <button type="button"
+                    data-action="delete-group"
+                    data-id="${escapeHTML(group.id)}">
+                    Delete
+                </button>
+            </div>
+        </div>
+    `).join("");
+}
+
+
+function updateGroupSelectors() {
+    const select = getElement("selectedGroup");
+
+    if (!select) return;
+
+    select.innerHTML = `
+        <option value="">Select a group</option>
+        ${groups.map(group => `
+            <option value="${escapeHTML(group.id)}">
+                ${escapeHTML(group.locked_name)}
+                (${escapeHTML(group.thread_id)})
+            </option>
+        `).join("")}
+    `;
+
+    select.value = selectedGroupId;
+}
+
+
+async function addGroup() {
+    const sessionId = getValue("groupSession");
+    const threadId = getValue("threadId");
+    const lockedName = getValue("lockedName");
+
+    const minInterval = Number(getValue("minNameInterval") || 10);
+    const maxInterval = Number(getValue("maxNameInterval") || 20);
+
+    if (!sessionId || !threadId || !lockedName) {
+        showStatus(
+            "groupStatus",
+            "Select a session and enter Thread ID and group name.",
+            false
+        );
+        return;
+    }
+
+    try {
+        const result = await api("/api/groups", {
+            method: "POST",
+            body: {
+                session_id: sessionId,
+                thread_id: threadId,
+                locked_name: lockedName,
+                min_interval: minInterval,
+                max_interval: maxInterval
+            }
+        });
+
+        selectedGroupId = result.group.id;
+
+        await loadGroups();
+
+        showStatus("groupStatus", "Group added successfully.");
+
+    } catch (error) {
+        showStatus("groupStatus", error.message, false);
+    }
+}
+
+
+function loadSelectedGroup() {
+    const group = groups.find(
+        item => item.id === selectedGroupId
+    );
+
+    if (!group) return;
+
+    setValue("groupSession", group.session_id);
+    setValue("threadId", group.thread_id);
+    setValue("lockedName", group.locked_name);
+    setValue("minNameInterval", group.min_interval);
+    setValue("maxNameInterval", group.max_interval);
+
+    setValue(
+        "messages",
+        (group.messages || []).join("\n")
+    );
+
+    setValue("messageType", group.message_order || "sequential");
+    setValue("minDelay", group.min_delay ?? 5);
+    setValue("maxDelay", group.max_delay ?? 10);
+
+    setText("currentName", state.current_name || "Not checked");
+
+    renderGroups();
+}
+
+
+async function saveGroup() {
+    if (!selectedGroupId) {
+        showStatus("groupStatus", "Select a group first.", false);
+        return;
+    }
+
+    const lockedName = getValue("lockedName");
+
+    if (!lockedName) {
+        showStatus("groupStatus", "Enter a locked group name.", false);
+        return;
+    }
+
+    try {
+        await api(
+            `/api/groups/${encodeURIComponent(selectedGroupId)}`,
+            {
+                method: "PUT",
+                body: {
+                    locked_name: lockedName
+                }
+            }
+        );
+
+        await loadGroups();
+
+        showStatus("groupStatus", "Group settings saved.");
+
+    } catch (error) {
+        showStatus("groupStatus", error.message, false);
+    }
+}
+
+
+async function deleteGroup(groupId) {
+    if (!confirm("Delete this group configuration?")) {
+        return;
+    }
+
+    try {
+        await api(`/api/groups/${encodeURIComponent(groupId)}`, {
+            method: "DELETE"
+        });
+
+        if (selectedGroupId === groupId) {
+            selectedGroupId = "";
+        }
+
+        await loadGroups();
+
+        showStatus("groupStatus", "Group deleted.");
+
+    } catch (error) {
+        showStatus("groupStatus", error.message, false);
+    }
+}
+
+
+function selectGroup(groupId) {
+    selectedGroupId = groupId;
+
+    const group = groups.find(item => item.id === groupId);
+
+    if (group) {
+        selectedSessionId = group.session_id;
+    }
+
+    loadSelectedGroup();
+    updateSessionSelectors();
+    updateGroupSelectors();
+}
+
+
+/* =========================================
+   MESSAGE PLANNER
+========================================= */
+
+function getMessages() {
+    return getValue("messages")
+        .split(/\r?\n/)
+        .map(message => message.trim())
+        .filter(Boolean);
+}
+
+
+function updateMessagePreview() {
+    const messages = getMessages();
+
+    const preview = getElement("messagePreview");
+
+    if (!preview) return;
+
+    preview.innerHTML = messages.length
+        ? messages.map((message, index) => `
+            <div class="preview-message">
+                <span>${index + 1}.</span>
+                ${escapeHTML(message)}
+            </div>
+        `).join("")
+        : "No messages entered.";
+}
+
+
+async function savePlanner() {
+    if (!selectedGroupId) {
+        showStatus("plannerStatus", "Select a group first.", false);
+        return;
+    }
+
+    const messages = getMessages();
+
+    const minimum = Number(getValue("minDelay") || 5);
+    const maximum = Number(getValue("maxDelay") || 10);
+
+    if (minimum < 1 || maximum < minimum) {
+        showStatus("plannerStatus", "Invalid delay settings.", false);
+        return;
+    }
+
+    try {
+        await api(
+            `/api/groups/${encodeURIComponent(selectedGroupId)}`,
+            {
+                method: "PUT",
+                body: {
+                    messages,
+                    message_order: getValue("messageType") || "sequential",
+                    min_delay: minimum,
+                    max_delay: maximum
+                }
+            }
+        );
+
+        await loadGroups();
+
+        showStatus(
+            "plannerStatus",
+            `${messages.length} messages saved for this group.`
+        );
+
+    } catch (error) {
+        showStatus("plannerStatus", error.message, false);
+    }
+}
+
 
 async function copyMessages() {
     const messages = getMessages();
 
     if (!messages.length) {
-        setStatus(
-            "plannerStatus",
-            "No messages to copy."
-        );
+        showStatus("plannerStatus", "No messages to copy.", false);
         return;
     }
 
     try {
-        await navigator.clipboard.writeText(
-            messages.join("\n")
-        );
+        await navigator.clipboard.writeText(messages.join("\n"));
 
-        setStatus(
+        showStatus("plannerStatus", "Messages copied.");
+
+    } catch {
+        showStatus(
             "plannerStatus",
-            "Messages copied to clipboard."
-        );
-
-    } catch (error) {
-        setStatus(
-            "plannerStatus",
-            "Clipboard access failed. Check browser permissions."
+            "Clipboard access is unavailable.",
+            false
         );
     }
 }
 
 
-// ==================================================
-// GROUP MONITOR CONTROLS
-// ==================================================
+/* =========================================
+   CONFIRMED MESSAGE BATCH
+========================================= */
 
-async function startMonitor() {
-    const saved = await saveConfig();
+function updateBatchPreview() {
+    const messages = getMessages().slice(0, 5);
 
-    if (!saved) return;
+    const preview = getElement("sendBatchPreview");
 
-    try {
-        await api("/api/start", {});
+    if (!preview) return;
 
-        setStatus(
-            "monitorStatus",
-            "ON"
-        );
-
-        await refreshState();
-
-    } catch (error) {
-        setStatus(
-            "monitorStatus",
-            error.message
-        );
-    }
+    preview.innerHTML = messages.length
+        ? messages.map((message, index) => `
+            <div class="preview-message">
+                ${index + 1}. ${escapeHTML(message)}
+            </div>
+        `).join("")
+        : "No messages available.";
 }
 
-
-async function stopMonitor() {
-    try {
-        await api("/api/stop", {});
-
-        setStatus(
-            "monitorStatus",
-            "Stop requested..."
-        );
-
-        await refreshState();
-
-    } catch (error) {
-        setStatus(
-            "monitorStatus",
-            error.message
-        );
-    }
-}
-
-
-// ==================================================
-// MESSAGE SENDER
-// ==================================================
 
 async function sendBatch() {
+    if (!selectedGroupId) {
+        showStatus("senderStatus", "Select a group first.", false);
+        return;
+    }
+
     const messages = getMessages().slice(0, 5);
 
     if (!messages.length) {
-        setStatus(
-            "senderStatus",
-            "Enter messages first."
-        );
+        showStatus("senderStatus", "Enter messages first.", false);
         return;
     }
 
-    if (!$("threadId").value.trim()) {
-        setStatus(
-            "senderStatus",
-            "Enter and save a group Thread ID first."
-        );
-        return;
-    }
-
-    const confirmed = window.confirm(
-        "SEND CONFIRMATION\n\n" +
-        `You are about to send ${messages.length} message(s).\n\n` +
-        messages
-            .map(
-                (message, index) =>
-                    `${index + 1}. ${message}`
-            )
-            .join("\n\n") +
-        "\n\nContinue?"
+    const group = groups.find(
+        item => item.id === selectedGroupId
     );
 
-    if (!confirmed) {
-        setStatus(
-            "senderStatus",
-            "Sending cancelled."
-        );
+    if (!group) {
+        showStatus("senderStatus", "Group not found.", false);
         return;
     }
 
-    // Save planner settings before sending.
-    const saved = await savePlanner();
+    const confirmed = confirm(
+        `Send ${messages.length} message(s) to:\n\n` +
+        `${group.locked_name}\n` +
+        `Thread ID: ${group.thread_id}\n` +
+        `Session: ${group.session_name}\n\n` +
+        `Continue?`
+    );
 
-    if (!saved) return;
+    if (!confirmed) return;
 
     try {
+        await savePlanner();
+
         const result = await api(
-            "/api/send/start",
+            `/api/groups/${encodeURIComponent(selectedGroupId)}/send`,
             {
-                messages: messages
+                method: "POST",
+                body: {
+                    confirm: true,
+                    messages
+                }
             }
         );
 
-        setStatus(
+        showStatus(
             "senderStatus",
-            `Batch started. ${result.count} message(s) queued.`
+            result.message || "Message batch started."
         );
 
         await refreshState();
 
     } catch (error) {
-        setStatus(
-            "senderStatus",
-            error.message
-        );
+        showStatus("senderStatus", error.message, false);
     }
 }
 
 
 async function stopSender() {
     try {
-        await api(
-            "/api/send/stop",
-            {}
-        );
+        const result = await api("/api/send/stop", {
+            method: "POST",
+            body: {}
+        });
 
-        setStatus(
-            "senderStatus",
-            "Stop requested..."
-        );
+        showStatus("senderStatus", result.message);
 
         await refreshState();
 
     } catch (error) {
-        setStatus(
-            "senderStatus",
-            error.message
-        );
+        showStatus("senderStatus", error.message, false);
     }
 }
 
 
-// ==================================================
-// LIVE LOGS
-// ==================================================
+/* =========================================
+   GROUP NAME MONITOR
+========================================= */
 
-function renderLogs(logs) {
-    const container = $("liveLogs");
-
-    if (!container) return;
-
-    container.replaceChildren();
-
-    if (!logs || logs.length === 0) {
-        const empty = document.createElement("p");
-
-        empty.textContent = "Waiting for activity...";
-
-        container.appendChild(empty);
-
+async function startMonitor() {
+    if (!selectedGroupId) {
+        showStatus("monitorStatus", "Select a group first.", false);
         return;
     }
 
-    logs.forEach(entry => {
-        const line = document.createElement("p");
+    try {
+        const result = await api(
+            `/api/groups/${encodeURIComponent(selectedGroupId)}/monitor/start`,
+            {
+                method: "POST",
+                body: {}
+            }
+        );
 
-        line.textContent =
-            `[${entry.time || "--:--:--"}] ${entry.message || ""}`;
+        showStatus("monitorStatus", result.message);
 
-        container.appendChild(line);
-    });
+        await refreshState();
+
+    } catch (error) {
+        showStatus("monitorStatus", error.message, false);
+    }
+}
+
+
+async function stopMonitor() {
+    try {
+        const result = await api("/api/monitor/stop", {
+            method: "POST",
+            body: {}
+        });
+
+        showStatus("monitorStatus", result.message);
+
+        await refreshState();
+
+    } catch (error) {
+        showStatus("monitorStatus", error.message, false);
+    }
+}
+
+
+/* =========================================
+   LOGS
+========================================= */
+
+function renderLogs(items) {
+    const container = getElement("liveLogs");
+
+    if (!container) return;
+
+    if (!items || !items.length) {
+        container.innerHTML = `
+            <p class="empty-state">No activity yet.</p>
+        `;
+        return;
+    }
+
+    container.innerHTML = items.map(log => `
+        <div class="log-entry">
+            <span class="log-time">${escapeHTML(log.time)}</span>
+            <span class="log-level">${escapeHTML(log.level)}</span>
+            <span class="log-message">${escapeHTML(log.message)}</span>
+        </div>
+    `).join("");
 
     container.scrollTop = container.scrollHeight;
 }
@@ -583,229 +791,165 @@ function renderLogs(logs) {
 
 async function clearLogs() {
     try {
-        await api(
-            "/api/logs/clear",
-            {}
-        );
-
-        lastLogs = "";
+        await api("/api/logs/clear", {
+            method: "POST",
+            body: {}
+        });
 
         renderLogs([]);
 
     } catch (error) {
-        console.error(
-            "Could not clear logs:",
-            error
-        );
+        console.error(error);
     }
 }
 
 
-// ==================================================
-// DASHBOARD REFRESH
-// ==================================================
-
-let initialized = false;
-let lastLogs = "";
-let refreshInProgress = false;
-
+/* =========================================
+   STATE REFRESH
+========================================= */
 
 async function refreshState() {
-    if (refreshInProgress) return;
-
-    refreshInProgress = true;
-
     try {
         const result = await api("/api/state");
 
-        // Load saved configuration once.
-        if (!initialized) {
-            const config = await api("/api/config");
+        state = {
+            ...state,
+            ...result
+        };
 
-            $("threadId").value =
-                config.thread_id || "";
-
-            $("lockedName").value =
-                config.locked_name || "";
-
-            $("minNameInterval").value =
-                config.min_interval || 10;
-
-            $("maxNameInterval").value =
-                config.max_interval || 20;
-
-            const planner = config.planner || {};
-
-            $("messages").value =
-                (planner.messages || []).join("\n");
-
-            $("messageType").value =
-                planner.message_type || "sequential";
-
-            $("minDelay").value =
-                planner.min_delay || 6;
-
-            $("maxDelay").value =
-                planner.max_delay || 7;
-
-            showPreview(getMessages());
-
-            updateBatchPreview();
-
-            initialized = true;
-        }
-
-        // Instagram account status.
-        setStatus(
-            "accountStatus",
-            result.account || "Not connected"
-        );
-
-        // Group monitor status.
-        setStatus(
+        setText(
             "monitorStatus",
-            result.monitor_running ? "ON" : "OFF"
+            state.monitor_running ? "Running" : "Stopped"
         );
 
-        // Current group name.
-        setStatus(
-            "currentName",
-            result.current_name || "—"
-        );
-
-        // Message sender status.
-        setStatus(
+        setText(
             "senderStatus",
-            result.sender_running
-                ? "Batch sending in progress..."
-                : "Sender idle."
+            state.sender_running ? "Sending" : "Stopped"
         );
 
-        // Live logs.
-        const logs = result.logs || [];
+        setText(
+            "accountStatus",
+            state.active_session || "No active session"
+        );
 
-        const signature = JSON.stringify(logs);
+        setText(
+            "currentName",
+            state.current_name || "Not checked yet"
+        );
 
-        if (signature !== lastLogs) {
-            renderLogs(logs);
-            lastLogs = signature;
-        }
+        renderLogs(state.logs || []);
 
     } catch (error) {
-        console.error(
-            "Dashboard refresh error:",
-            error
-        );
-
-    } finally {
-        refreshInProgress = false;
+        console.warn("State refresh failed:", error.message);
     }
 }
 
 
-// ==================================================
-// EVENT LISTENERS
-// ==================================================
+/* =========================================
+   EVENT DELEGATION
+========================================= */
 
-function initializeDashboard() {
+document.addEventListener("click", event => {
+    const button = event.target.closest("[data-action]");
 
-    // Login and logout.
-    $("loginBtn")?.addEventListener(
-        "click",
-        login
-    );
+    if (!button) return;
 
-    $("logoutBtn")?.addEventListener(
-        "click",
-        logout
-    );
+    const action = button.dataset.action;
+    const id = button.dataset.id;
 
+    if (action === "select-session") {
+        selectedSessionId = id;
 
-    // Group configuration.
-    $("saveConfigBtn")?.addEventListener(
-        "click",
-        saveConfig
-    );
+        updateSessionSelectors();
 
-    $("startBtn")?.addEventListener(
-        "click",
-        startMonitor
-    );
+        const selector = getElement("groupSession");
 
-    $("stopBtn")?.addEventListener(
-        "click",
-        stopMonitor
-    );
-
-
-    // Message planner.
-    $("savePlannerBtn")?.addEventListener(
-        "click",
-        savePlanner
-    );
-
-    $("previewBtn")?.addEventListener(
-        "click",
-        previewMessages
-    );
-
-    $("copyBtn")?.addEventListener(
-        "click",
-        copyMessages
-    );
-
-
-    // Message sender.
-    $("sendBatchBtn")?.addEventListener(
-        "click",
-        sendBatch
-    );
-
-    $("stopSenderBtn")?.addEventListener(
-        "click",
-        stopSender
-    );
-
-
-    // Live logs.
-    $("clearLogsBtn")?.addEventListener(
-        "click",
-        clearLogs
-    );
-
-
-    // Update message preview while typing.
-    $("messages")?.addEventListener(
-        "input",
-        () => {
-            showPreview(getMessages());
-            updateBatchPreview();
+        if (selector) {
+            selector.value = id;
         }
-    );
+    }
+
+    if (action === "remove-session") {
+        removeSession(id);
+    }
+
+    if (action === "select-group") {
+        selectGroup(id);
+    }
+
+    if (action === "delete-group") {
+        deleteGroup(id);
+    }
+});
 
 
-    // Preview when message type changes.
-    $("messageType")?.addEventListener(
-        "change",
-        previewMessages
-    );
+/* =========================================
+   INITIALIZATION
+========================================= */
 
+function bind(id, event, callback) {
+    const element = getElement(id);
 
-    // Initial dashboard load.
-    refreshState();
+    if (!element) return;
 
-
-    // Refresh status and logs every 2.5 seconds.
-    window.setInterval(
-        refreshState,
-        2500
-    );
+    element.addEventListener(event, callback);
 }
 
 
-// ==================================================
-// START APPLICATION
-// ==================================================
+async function initializeDashboard() {
+    try {
+        await loadSessions();
+        await loadGroups();
+        await refreshState();
+
+        bind("addSessionBtn", "click", addSession);
+        bind("addGroupBtn", "click", addGroup);
+        bind("saveConfigBtn", "click", saveGroup);
+
+        bind("savePlannerBtn", "click", savePlanner);
+        bind("previewBtn", "click", updateMessagePreview);
+        bind("copyBtn", "click", copyMessages);
+
+        bind("sendBatchBtn", "click", sendBatch);
+        bind("stopSenderBtn", "click", stopSender);
+
+        bind("startBtn", "click", startMonitor);
+        bind("stopBtn", "click", stopMonitor);
+
+        bind("clearLogsBtn", "click", clearLogs);
+
+        bind("selectedGroup", "change", event => {
+            selectGroup(event.target.value);
+        });
+
+        bind("messages", "input", updateMessagePreview);
+
+        bind("messages", "input", updateBatchPreview);
+
+        updateMessagePreview();
+        updateBatchPreview();
+
+        if (refreshTimer) {
+            clearInterval(refreshTimer);
+        }
+
+        refreshTimer = setInterval(async () => {
+            await refreshState();
+        }, 2500);
+
+        console.log("Group Locker initialized.");
+
+    } catch (error) {
+        console.error("Dashboard initialization failed:", error);
+
+        showStatus(
+            "sessionStatus",
+            error.message,
+            false
+        );
+    }
+}
+
 
 document.addEventListener(
     "DOMContentLoaded",
