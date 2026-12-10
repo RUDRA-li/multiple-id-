@@ -1,24 +1,29 @@
 
 # Group Locker
 
-Group Locker is a Flask-based dashboard for managing Instagram group conversations.
+Group Locker is a Flask-based Instagram group management dashboard.
 
-It provides:
-- Instagram session login and logout.
-- Group Thread ID configuration.
-- Locked group-name monitoring.
-- Automatic restoration of the configured group name when it changes.
-- Message planning with multiple messages.
-- Message preview and copy.
-- Manually confirmed message batches (up to 5 messages).
-- Configurable minimum and maximum delays.
-- Live activity logs.
-- Start and stop controls.
+It provides a web interface for managing saved Instagram sessions, configuring group details, monitoring group names, and preparing manually confirmed message batches.
+
+## Features
+
+- Multiple Instagram session management.
+- Add and remove saved accounts.
+- Configure multiple Instagram groups.
+- Assign an Instagram account to each group.
+- Configure a locked group name.
+- Set minimum and maximum name-check intervals.
+- Prepare and preview group messages.
+- Sequential or random message ordering.
+- Configure message delays.
+- Manually confirm message batches before sending.
+- Live dashboard status and activity logs.
+- Responsive dark-themed dashboard.
 
 ## Project Structure
 
 ```text
-Group-Locker/
+group-locker/
 │
 ├── app.py
 ├── requirements.txt
@@ -35,16 +40,19 @@ Group-Locker/
 
 ## Requirements
 
-- Python 3.10 or newer
-- pip
-- An Instagram account
-- A valid Instagram session ID
+- Python 3.11 or newer.
+- pip.
+- An Instagram account you are authorized to manage.
+- A valid Instagram session ID.
 
 ## Installation
 
-### 1. Clone or download the project
+### 1. Clone the repository
 
-Download the project files and open the project folder in your terminal.
+```bash
+git clone YOUR_REPOSITORY_URL
+cd group-locker
+```
 
 ### 2. Create a virtual environment
 
@@ -55,7 +63,7 @@ python -m venv venv
 venv\Scripts\activate
 ```
 
-Linux / macOS:
+Linux/macOS:
 
 ```bash
 python3 -m venv venv
@@ -74,143 +82,133 @@ pip install -r requirements.txt
 python app.py
 ```
 
-Open this address in your browser:
+Open:
 
 ```text
 http://127.0.0.1:5000
 ```
 
-## Instagram Login
+## Dashboard Setup
 
-1. Open the Group Locker dashboard.
-2. Enter your Instagram session ID.
-3. Click **Login**.
-4. Wait for the login status to confirm.
+### Instagram Sessions
 
-Keep your session ID private. Anyone with access to a valid session may be able to access your Instagram account.
+1. Open Group Locker.
+2. Enter an account name.
+3. Enter the session ID.
+4. Select Add & Connect Account.
+5. Repeat for additional accounts.
 
-## Group Name Monitoring
+Keep session IDs private. Never publish them in your repository.
 
-1. Log in to Instagram.
+### Group Configuration
+
+1. Select an Instagram account.
 2. Enter the group's Thread ID.
-3. Enter the group name you want to maintain.
-4. Configure the minimum and maximum checking intervals.
-5. Save the configuration.
-6. Start monitoring.
+3. Enter the desired locked group name.
+4. Set the minimum and maximum name-check intervals.
+5. Save the group configuration.
 
-The application checks the configured group and attempts to restore the configured name if it has changed.
+Repeat for other groups.
 
-Instagram may restrict automated actions or temporarily limit an account. Use the feature responsibly.
+### Message Planner
 
-## Message Planner
+1. Select a group.
+2. Enter one message per line.
+3. Choose sequential or random ordering.
+4. Set the minimum and maximum delays.
+5. Save the planner.
+6. Review the preview before sending.
 
-1. Enter your messages in the message box.
-2. Put each message on a separate line.
-3. Select the message order.
-4. Set the minimum and maximum delay.
-5. Preview your messages.
-6. Save the planner.
+Message batches require manual confirmation and are limited to five messages.
 
-The planner supports multiple messages and configurable delays.
+## Render Deployment
 
-## Message Sender
+### 1. Push the project to GitHub
 
-1. Make sure you are logged in.
-2. Configure the target group's Thread ID.
-3. Prepare your messages in the planner.
-4. Review the batch preview.
-5. Confirm sending to start the batch.
+Make sure all required project files are included.
 
-The sender is limited to a maximum of five messages per manually confirmed batch. You can stop the sender using the Stop button.
+### 2. Create a Render Web Service
 
-## Dashboard Controls
+1. Sign in to Render.
+2. Select New Web Service.
+3. Connect your GitHub repository.
+4. Select the repository containing Group Locker.
+5. Configure the service using `render.yaml`.
 
-| Control | Purpose |
-|---|---|
-| Login | Connect your Instagram session |
-| Logout | Disconnect your session |
-| Save Configuration | Save group settings |
-| Start Monitoring | Start group-name monitoring |
-| Stop Monitoring | Stop group-name monitoring |
-| Save Planner | Save message settings |
-| Send Batch | Start a confirmed message batch |
-| Stop Sender | Stop message sending |
-| Clear Logs | Clear dashboard activity logs |
+### 3. Deployment Commands
 
-## Deployment on Render
-
-1. Push the project to a GitHub repository.
-2. Open [Render](https://render.com/).
-3. Create a new Web Service.
-4. Connect your GitHub repository.
-5. Set the build command:
+Build command:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-6. Set the start command:
+Start command:
 
 ```bash
 gunicorn app:app
 ```
 
-7. Set the health check path:
+Health check:
 
 ```text
 /health
 ```
 
-8. Deploy the service.
+### 4. Persistent Storage
 
-### Persistent Storage
+The provided Render configuration uses:
 
-The supplied `render.yaml` configures a persistent disk at `/var/data`.
+```text
+/var/data/config.json
+```
 
-Persistent disks generally require a paid Render service plan. If deploying on a plan without disk support, remove the disk configuration and use a writable local path for `CONFIG_FILE`. Data stored on an ephemeral filesystem may be lost when the service restarts or redeploys.
+A persistent disk is required to preserve configuration data across deployments. Persistent disks require an eligible paid Render service plan.
 
-## Configuration and Data
+## Environment Variables
 
-The application stores its configuration in the location specified by the `CONFIG_FILE` environment variable.
+| Variable | Description |
+|---|---|
+| `PYTHON_VERSION` | Python runtime version |
+| `CONFIG_FILE` | Configuration file location |
+| `PYTHONUNBUFFERED` | Enables immediate log output |
 
-Do not upload session IDs, passwords, or private account credentials to a public repository.
+## Security
+
+- Never share Instagram session IDs.
+- Do not commit `config.json` to a public repository.
+- Use private GitHub repositories when appropriate.
+- Protect access to the dashboard.
+- Use secure storage for persistent session information.
+- Disconnect accounts locally when they are no longer needed.
+
+## Important Notes
+
+- Instagram may invalidate session IDs.
+- Account login can require additional verification.
+- Instagram may impose rate limits or temporary restrictions.
+- Use the application only with accounts and groups you are authorized to manage.
+- Avoid excessive or unsolicited messages.
+- Check the application logs when troubleshooting.
 
 ## Troubleshooting
 
 ### Login Failed
-- Check that your session ID is valid.
-- Try logging in again with a fresh session.
-- Check whether Instagram has restricted the session.
 
-### Group Not Found
-- Verify the Thread ID.
-- Make sure the logged-in account has access to the group.
+Check that the session ID is valid and has not expired. Complete any required Instagram security verification.
 
-### Group Name Not Updating
-- Check the group Thread ID.
-- Confirm that the account has permission to change the group title.
-- Check the live logs for errors.
+### Configuration Not Saving
 
-### Messages Not Sending
-- Verify that the group Thread ID is correct.
-- Confirm that the account can send messages in the group.
-- Check the live logs.
-- Avoid sending repeated messages too quickly.
+Check the `CONFIG_FILE` environment variable and ensure the application has write access to its parent directory.
 
 ### Application Not Starting
-- Make sure dependencies are installed.
-- Check the Python version.
-- Review the terminal output for errors.
 
-## Security Notes
+Check that dependencies are installed and that the Render start command points to the correct Flask application object.
 
-- Never share your Instagram session ID.
-- Do not commit private configuration files to GitHub.
-- Use the dashboard only with accounts and groups you are authorized to manage.
-- Respect Instagram's rules and rate limits.
+### Dashboard Not Loading
 
-## Disclaimer
+Check the browser console and Render logs. Confirm that `templates/index.html`, `static/app.js`, and `static/style.css` are present.
 
-Group Locker is an independent project and is not affiliated with, endorsed by, or officially connected to Instagram or Meta.
+## License
 
-Use it responsibly and at your own risk.
+Use and modify this project responsibly.
