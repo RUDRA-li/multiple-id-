@@ -1,9 +1,10 @@
-
+```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#100b14">
   <title>DRACULA BOT - Instagram Dashboard</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
@@ -22,11 +23,16 @@
     <div class="panel">
       <div class="info-box">
         <strong>Connect multiple accounts</strong>
-        <p>Paste session IDs separated by commas. Credentials are used in memory only and are not written to the settings file. Use only accounts you control.</p>
+        <p>
+          Paste session IDs separated by commas. Credentials are used
+          in memory only and are not written to the settings file.
+          Use only accounts you control.
+        </p>
       </div>
 
       <label for="session-ids">SESSION IDS (COMMA-SEPARATED)</label>
-      <textarea id="session-ids" class="compact-textarea"
+      <textarea id="session-ids"
+        class="compact-textarea"
         placeholder="session_id_1, session_id_2, session_id_3"
         autocomplete="off"></textarea>
 
@@ -36,7 +42,9 @@
       </div>
 
       <p id="login-status" class="status-text">No accounts connected.</p>
-      <div id="connected-accounts" class="account-list">No connected accounts.</div>
+      <div id="connected-accounts" class="account-list">
+        No connected accounts.
+      </div>
     </div>
   </section>
 
@@ -46,7 +54,12 @@
     <div class="panel">
       <div class="info-box">
         <strong>Independent group monitors</strong>
-        <p>Add one row for every account/group pair. Each row keeps its own thread ID, locked name, check interval, and message plan. A name mismatch is automatically restored to the locked group name. Each session/group pair is monitored independently.</p>
+        <p>
+          Add one row for every account/group pair. Each row keeps its
+          own thread ID, locked name, check interval, and message plan.
+          A name mismatch is automatically restored to the locked group
+          name. Each session/group pair is monitored independently.
+        </p>
       </div>
 
       <div id="groups-list"></div>
@@ -56,7 +69,9 @@
         <button class="btn success" id="save-groups-btn">SAVE ALL GROUPS</button>
       </div>
 
-      <p id="group-status" class="status-text">Connect accounts, then add a group.</p>
+      <p id="group-status" class="status-text">
+        Connect accounts, then add a group.
+      </p>
     </div>
   </section>
 
@@ -67,7 +82,12 @@
 
       <div class="info-box">
         <strong>Per-group message preparation</strong>
-        <p>Enter messages separated by commas or on separate lines. Choose sequential or random order and set the minimum and maximum delay. The existing repeat sender operates on one selected account/group at a time.</p>
+        <p>
+          Enter messages separated by commas or on separate lines.
+          Choose sequential or random order and set the minimum and
+          maximum delay. The existing repeat sender operates on one
+          selected account/group at a time.
+        </p>
       </div>
 
       <label for="group-account">SELECT SESSION / GROUP</label>
@@ -76,13 +96,18 @@
       </select>
 
       <label for="thread-id">THREAD ID</label>
-      <input id="thread-id" type="text" placeholder="Instagram group thread ID">
+      <input id="thread-id"
+        type="text"
+        placeholder="Instagram group thread ID">
 
       <label for="locked-name">LOCKED GROUP NAME</label>
-      <input id="locked-name" type="text" placeholder="Enter the group name">
+      <input id="locked-name"
+        type="text"
+        placeholder="Enter the group name">
 
       <label for="messages">MESSAGES (COMMA-SEPARATED OR ONE PER LINE)</label>
-      <textarea id="messages" rows="7"
+      <textarea id="messages"
+        rows="7"
         placeholder="Hello everyone!, How are you all?, Good morning!, Have a great day!"></textarea>
 
       <label for="message-mode">MESSAGE ORDER</label>
@@ -94,11 +119,19 @@
       <div class="two-column">
         <div>
           <label for="min-delay">MINIMUM GAP (SECONDS)</label>
-          <input type="number" id="min-delay" min="1" max="3600" value="6">
+          <input type="number"
+            id="min-delay"
+            min="1"
+            max="3600"
+            value="6">
         </div>
         <div>
           <label for="max-delay">MAXIMUM GAP (SECONDS)</label>
-          <input type="number" id="max-delay" min="1" max="3600" value="7">
+          <input type="number"
+            id="max-delay"
+            min="1"
+            max="3600"
+            value="7">
         </div>
       </div>
 
@@ -121,7 +154,11 @@
 
       <div class="info-box sender-info">
         <strong>REPEAT SENDER</strong>
-        <p>Starts the saved message list for the selected account/group only. It repeats until stopped. It does not automatically rotate sending across multiple accounts.</p>
+        <p>
+          Starts the saved message list for the selected account/group
+          only. It repeats until stopped. It does not automatically
+          rotate sending across multiple accounts.
+        </p>
       </div>
 
       <div class="button-row">
@@ -140,10 +177,17 @@
     <div class="panel">
       <div class="info-box">
         <strong>DRACULA ROTATION SEQUENCE</strong>
-        <p>Move through the configured account/group combinations in order. Each step prepares a batch of 3–4 messages for review. After you manually send and confirm the batch, advance to the next account/group. Group-name monitoring remains independent.</p>
+        <p>
+          Move through the configured account/group combinations in
+          order. Each step prepares a batch of 4–5 messages for review.
+          Manually send the prepared messages and confirm before moving
+          to the next account/group. Group-name monitoring remains
+          independent.
+        </p>
       </div>
 
       <div id="rotation-panel">
+
         <div class="rotation-status">
           <strong id="rotation-status">ROTATION IDLE</strong>
           <p id="rotation-description" class="description">
@@ -159,9 +203,11 @@
           <button class="btn success" id="rotation-start-btn">
             ▶ START ROTATION
           </button>
+
           <button class="btn secondary" id="rotation-next-btn">
             ✓ CONFIRM & NEXT
           </button>
+
           <button class="btn danger" id="rotation-stop-btn">
             ■ STOP ROTATION
           </button>
@@ -180,7 +226,11 @@
     <div class="panel">
       <div class="info-box">
         <strong>CONFIGURATION ORDER</strong>
-        <p>Preview the configured account/group order. The guided rotation prepares batches for manual sending and confirmation. Group monitors run independently.</p>
+        <p>
+          Preview the configured account/group order. Guided rotation
+          prepares batches for manual sending and confirmation.
+          Group monitors run independently.
+        </p>
       </div>
 
       <div id="workflow-preview" class="preview-box">
@@ -235,7 +285,8 @@
     <div class="panel">
       <strong>ALL CONFIGURED GROUPS</strong>
       <p class="description">
-        Start or stop each saved session/group monitor. Every pair runs independently using its assigned account and thread ID.
+        Start or stop each saved session/group monitor. Every pair
+        runs independently using its assigned account and thread ID.
       </p>
 
       <div class="button-row">
@@ -258,3 +309,4 @@
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
+```
