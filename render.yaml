@@ -1,14 +1,21 @@
 
 services:
   - type: web
-    name: dracula-bot
+    name: insta-bot
     runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app
     plan: free
+
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120
+
     healthCheckPath: /health
+
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.9
+        value: 3.11.11
+
       - key: SECRET_KEY
         generateValue: true
+
+      - key: PYTHONUNBUFFERED
+        value: "1"
