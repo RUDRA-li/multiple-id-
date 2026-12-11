@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -29,16 +28,18 @@
 
         <div class="panel">
 
-            <label for="sessionId">SESSION ID</label>
+            <label for="sessionId">SESSION IDS (COMMA OR NEW-LINE SEPARATED)</label>
 
-            <input
-                type="password"
+            <textarea
                 id="sessionId"
-                placeholder="Enter Instagram Session ID"
+                rows="3"
+                placeholder="Paste Session ID 1, Session ID 2, Session ID 3"
                 autocomplete="off"
-            >
+                spellcheck="false"
+            ></textarea>
 
-            <small>Never share your session token.</small>
+            <small>Paste multiple session IDs separated by commas or new lines. Tokens are saved privately by the backend in session.json. Never share them.</small>
+            <p id="sessionStatus" class="status-text">Checking saved sessions...</p>
 
             <div class="button-row">
 
@@ -69,16 +70,17 @@
 
             <div class="info-box">
                 <strong>Locked Group Name Rotation</strong>
-                <p>Enter multiple group names in one line, separated by commas. The same global minimum and maximum delay applies to every name.</p>
+                <p>Enter multiple group Thread IDs and multiple group names, separated by commas. The same global minimum and maximum delay applies to every name.</p>
             </div>
 
-            <label for="threadId">GROUP THREAD ID</label>
+            <label for="threadId">GROUP THREAD IDS (COMMA-SEPARATED)</label>
 
-            <input
-                type="text"
+            <textarea
                 id="threadId"
-                placeholder="Enter Group Thread ID"
-            >
+                rows="2"
+                placeholder="503820158, 983259085"
+                spellcheck="false"
+            ></textarea>
 
             <label for="lockedName">GROUP NAMES (COMMA-SEPARATED)</label>
 
@@ -114,7 +116,6 @@
 
         </div>
     </section>
-
 
 
     <!-- 04 MESSAGE PLANNER -->
@@ -210,7 +211,7 @@
     </section>
 
 
-    <!-- 04 MESSAGE SENDER -->
+    <!-- 05 MESSAGE SENDER -->
     <section class="section">
 
         <h2><span>05</span> MESSAGE SENDER</h2>
@@ -260,7 +261,7 @@
     </section>
 
 
-    <!-- 05 STATUS -->
+    <!-- 06 STATUS -->
     <section class="section">
 
         <h2><span>06</span> STATUS</h2>
@@ -282,7 +283,7 @@
     </section>
 
 
-    <!-- 06 LIVE LOGS -->
+    <!-- 07 LIVE LOGS -->
     <section class="section">
 
         <h2><span>07</span> LIVE LOGS</h2>
@@ -304,7 +305,7 @@
     </section>
 
 
-    <!-- 07 CONTROLS -->
+    <!-- 08 CONTROLS -->
     <section class="section">
 
         <h2><span>08</span> CONTROLS</h2>
