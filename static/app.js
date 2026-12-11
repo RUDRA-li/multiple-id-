@@ -96,30 +96,36 @@ function updateBatchPreview() {
 // ==========================================
 
 async function login() {
-    const sessionid = $("sessionId").value.trim();
+    const sessionIds = $("sessionId").value
+        .split(/[\\n,]+/)
+        .map(value => value.trim())
+        .filter(Boolean);
 
-    if (!sessionid) {
-        setStatus("loginStatus", "Enter your session ID first.");
+    if (!sessionIds.length) {
+        setStatus("loginStatus", "Enter at least one Session ID.");
+        return;
+    }
+
+    if (sessionIds.length > 20) {
+        setStatus("loginStatus", "Maximum 20 Session IDs can be submitted at once.");
         return;
     }
 
     const button = $("loginBtn");
-
     button.disabled = true;
-    setStatus("loginStatus", "Connecting to Instagram...");
+    setStatus("loginStatus", `Connecting ${sessionIds.length} session(s) to Instagram...`);
 
     try {
-        const result = await api("/api/login", {
-            sessionid: sessionid
-        });
+        const result = await api("/api/login", { sessionids: sessionIds });
+        const connected = result.connected || (result.accounts || []).length || 0;
+        const failed = (result.session_errors || []).length;
 
         setStatus(
             "loginStatus",
-            `Connected successfully as @${result.account}`
+            `${connected} session(s) connected successfully.${failed ? ` ${failed} failed; check server logs.` : ""}`
         );
 
         $("sessionId").value = "";
-
         await refreshState();
 
     } catch (error) {
@@ -155,28 +161,28 @@ async function logout() {
 // ==========================================
 
 async function saveConfig() {
-    const threadId = $("threadId").value.trim();
+    const threadIds = $("threadId").value
+        .split(/[\\n,]+/)
+        .map(value => value.trim())
+        .filter(Boolean);
     const lockedName = $("lockedName").value.trim();
     const minDelay = Number($("nameMinDelay").value);
     const maxDelay = Number($("nameMaxDelay").value);
 
-    if (!threadId) {
-        setStatus("loginStatus", "Enter a group Thread ID.");
+    if (!threadIds.length) {
+        setStatus("loginStatus", "Enter at least one group Thread ID.");
         return false;
     }
 
     const names = lockedName.split(",").map(name => name.trim()).filter(Boolean);
-
     if (!names.length) {
         setStatus("loginStatus", "Enter at least one group name, separated by commas.");
         return false;
     }
-
     if (names.length > 100 || names.some(name => name.length > 80)) {
         setStatus("loginStatus", "Maximum 100 names; each name must be 80 characters or fewer.");
         return false;
     }
-
     if (!Number.isInteger(minDelay) || !Number.isInteger(maxDelay) || minDelay < 1 || maxDelay > 3600 || minDelay > maxDelay) {
         setStatus("loginStatus", "Delay must be 1–3600 seconds, and minimum cannot exceed maximum.");
         return false;
@@ -184,7 +190,7 @@ async function saveConfig() {
 
     try {
         await api("/api/config", {
-            thread_id: threadId,
+            thread_ids: threadIds,
             locked_name: lockedName,
             min_delay: minDelay,
             max_delay: maxDelay
@@ -257,7 +263,10 @@ async function savePlanner() {
         setStatus("plannerStatus", error.message);
         return false;
     }
-}function previewMessages() {
+}
+
+
+function previewMessages() {
     let messages = getMessages();
 
     if (!messages.length) {
@@ -336,10 +345,7 @@ async function stopMonitor() {
     } catch (error) {
         setStatus("monitorStatus", error.message);
     }
-}
-
-
-// ==========================================
+}// ==========================================
 // MESSAGE SENDER
 // ==========================================
 
@@ -468,14 +474,15 @@ async function refreshState() {
         if (!initialized) {
             const config = await api("/api/config");
 
-            $("threadId").value = config.thread_id || "";
+            $("threadId").value =
+                (config.thread_ids || []).join(", ") ||
+                config.thread_id || "";
 
             const nameChanger = config.name_changer || {};
 
             $("lockedName").value =
                 (nameChanger.names || []).join(", ") ||
-                config.locked_name ||
-                "";
+                config.locked_name || "";
 
             $("nameMinDelay").value =
                 nameChanger.min_delay || 10;
@@ -504,11 +511,30 @@ async function refreshState() {
             initialized = true;
         }
 
-        // Account status
+        // Account and saved-session status
+        const accounts = result.accounts || [];
+
         setStatus(
             "accountStatus",
-            result.account || "Not connected"
+            accounts.length
+                ? `${accounts.length} session(s) connected: ${accounts.map(name => "@" + name).join(", ")}`
+                : "Not connected"
         );
+
+        try {
+            const sessionInfo = await api("/api/sessions");
+
+            setStatus(
+                "sessionStatus",
+                `${sessionInfo.saved_count || 0} saved session(s) · ${sessionInfo.connected_count || 0} currently connected`
+            );
+
+        } catch (sessionError) {
+            setStatus(
+                "sessionStatus",
+                "Could not read saved-session status."
+            );
+        }
 
         // Monitor status
         setStatus(
@@ -545,7 +571,10 @@ async function refreshState() {
     } finally {
         refreshInProgress = false;
     }
-}// ==========================================
+}
+
+
+// ==========================================
 // EVENT LISTENERS
 // ==========================================
 
@@ -600,4 +629,7 @@ function initializeDashboard() {
 // START APPLICATION
 // ==========================================
 
-document.addEventListener("DOMContentLoaded", initializeDashboard);
+document.addEventListener(
+    "DOMContentLoaded",
+    initializeDashboard
+);
