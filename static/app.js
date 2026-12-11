@@ -20,6 +20,7 @@ async function api(url, data = undefined) {
     }
 
     const response = await fetch(url, options);
+
     let result;
 
     try {
@@ -37,7 +38,7 @@ async function api(url, data = undefined) {
 
 
 // ==========================================
-// STATUS HELPER
+// GENERAL HELPERS
 // ==========================================
 
 function setStatus(id, message) {
@@ -46,6 +47,17 @@ function setStatus(id, message) {
     if (element) {
         element.textContent = message;
     }
+}
+
+
+// Supports comma-separated and newline-separated values.
+function splitValues(value) {
+    return [...new Set(
+        String(value || "")
+            .split(/[,\n\r]+/)
+            .map(item => item.trim())
+            .filter(Boolean)
+    )];
 }
 
 
@@ -60,8 +72,11 @@ function getMessages() {
         .filter(message => message.length > 0);
 }
 
+
 function showPreview(messages) {
     const preview = $("messagePreview");
+
+    if (!preview) return;
 
     if (!messages.length) {
         preview.textContent = "Enter messages to preview.";
@@ -73,9 +88,12 @@ function showPreview(messages) {
         .join("\n");
 }
 
+
 function updateBatchPreview() {
     const messages = getMessages().slice(0, 5);
     const preview = $("sendBatchPreview");
+
+    if (!preview) return;
 
     if (!messages.length) {
         preview.textContent =
@@ -90,32 +108,44 @@ function updateBatchPreview() {
 
 
 // ==========================================
-// INSTAGRAM LOGIN
+// INSTAGRAM LOGIN - MULTIPLE SESSIONS
 // ==========================================
 
 async function login() {
-    const sessionid = $("sessionId").value.trim();
+    const sessionIds = splitValues($("sessionId").value);
 
-    if (!sessionid) {
-        setStatus("loginStatus", "Enter your session ID first.");
+    if (!sessionIds.length) {
+        setStatus("loginStatus", "Enter at least one session ID.");
         return;
     }
 
     const button = $("loginBtn");
+
     button.disabled = true;
 
-    setStatus("loginStatus", "Connecting to Instagram...");
+    setStatus(
+        "loginStatus",
+        `Connecting ${sessionIds.length} session(s) to Instagram...`
+    );
 
     try {
         const result = await api("/api/login", {
-            sessionid: sessionid
+            sessionids: sessionIds
         });
+
+        const accounts = result.accounts || [];
+
+        const accountText = accounts.length
+            ? accounts.map(name => `@${name}`).join(", ")
+            : result.account || "Connected";
 
         setStatus(
             "loginStatus",
-            `Connected successfully as @${result.account}`
+            `Connected successfully: ${accountText}`
         );
 
+        // Sessions are saved by the backend.
+        // Clear the input after successful login.
         $("sessionId").value = "";
 
         await refreshState();
@@ -126,6 +156,11 @@ async function login() {
         button.disabled = false;
     }
 }
+
+
+// ==========================================
+// LOGOUT
+// ==========================================
 
 async function logout() {
     const confirmed = window.confirm(
@@ -148,16 +183,16 @@ async function logout() {
 
 
 // ==========================================
-// GROUP CONFIGURATION
+// GROUP CONFIGURATION - MULTIPLE GROUPS
 // ==========================================
 
 async function saveConfig() {
-    const threadId = $("threadId").value.trim();
+    const threadIds = splitValues($("threadId").value);
     const lockedName = $("lockedName").value.trim();
     const interval = Number($("interval").value);
 
-    if (!threadId) {
-        setStatus("loginStatus", "Enter a group Thread ID.");
+    if (!threadIds.length) {
+        setStatus("loginStatus", "Enter at least one group Thread ID.");
         return false;
     }
 
@@ -166,7 +201,11 @@ async function saveConfig() {
         return false;
     }
 
-    if (!Number.isInteger(interval) || interval < 1 || interval > 300) {
+    if (
+        !Number.isInteger(interval) ||
+        interval < 1 ||
+        interval > 300
+    ) {
         setStatus(
             "loginStatus",
             "Interval must be between 1 and 300 seconds."
@@ -176,138 +215,22 @@ async function saveConfig() {
 
     try {
         await api("/api/config", {
-            thread_id: threadId,
+            thread_ids: threadIds,
+            thread_id: threadIds.join(","),
             locked_name: lockedName,
             interval: interval
         });
 
-        setStatus("loginStatus", "Group settings saved.");
+        setStatus(
+            "loginStatus",
+            `${threadIds.length} group(s) settings saved successfully.`
+        );
 
         return true;
 
     } catch (error) {
         setStatus("loginStatus", error.message);
         return false;
-    }
-}
-
-
-// ==========================================
-// MULTIPLE GROUP NAME CHANGER
-// ==========================================
-
-function getGroupNames() {
-    const field = $("nameChangerNames");
-
-    if (!field) return [];
-
-    return field.value
-        .split(/\r?\n/)
-        .map(name => name.trim())
-        .filter(Boolean);
-}
-
-function getNameChangerSettings() {
-    return {
-        names: getGroupNames(),
-        min_delay: Number($("nameMinDelay").value),
-        max_delay: Number($("nameMaxDelay").value)
-    };
-}
-
-function validateNameChanger(settings) {
-    if (!settings.names.length) {
-        setStatus(
-            "nameChangerStatus",
-            "Enter at least one group name (one per line)."
-        );
-        return false;
-    }
-
-    if (settings.names.length > 100) {
-        setStatus(
-            "nameChangerStatus",
-            "Maximum 100 group names are allowed."
-        );
-        return false;
-    }
-
-    if (
-        !Number.isInteger(settings.min_delay) ||
-        !Number.isInteger(settings.max_delay) ||
-        settings.min_delay < 1 ||
-        settings.max_delay > 3600 ||
-        settings.min_delay > settings.max_delay
-    ) {
-        setStatus(
-            "nameChangerStatus",
-            "Delay must be 1–3600 seconds, and minimum cannot exceed maximum."
-        );
-        return false;
-    }
-
-    return true;
-}
-
-async function saveNameChangerConfig() {
-    const settings = getNameChangerSettings();
-
-    if (!validateNameChanger(settings)) return false;
-
-    try {
-        const result = await api(
-            "/api/name-changer/config",
-            settings
-        );
-
-        setStatus(
-            "nameChangerStatus",
-            `${result.count ?? settings.names.length} group name(s) saved.`
-        );
-
-        return true;
-
-    } catch (error) {
-        setStatus(
-            "nameChangerStatus",
-            `Save failed: ${error.message}`
-        );
-
-        return false;
-    }
-}
-
-async function startNameChanger() {
-    if (!await saveNameChangerConfig()) return;
-
-    try {
-        await api("/api/name-changer/start", {});
-
-        setStatus("nameChangerStatus", "Name Changer started.");
-
-        await refreshState();
-
-    } catch (error) {
-        setStatus(
-            "nameChangerStatus",
-            `Start failed: ${error.message}`
-        );
-    }
-}
-
-async function stopNameChanger() {
-    try {
-        await api("/api/name-changer/stop", {});
-
-        setStatus("nameChangerStatus", "Stop requested.");
-
-        await refreshState();
-
-    } catch (error) {
-        setStatus(
-            "nameChangerStatus",
-            `Stop failed: ${error.message}`
-        );
     }
 }
 
@@ -344,7 +267,6 @@ async function savePlanner() {
             "plannerStatus",
             "Check your delay values. Minimum must be less than or equal to maximum."
         );
-
         return false;
     }
 
@@ -371,6 +293,11 @@ async function savePlanner() {
     }
 }
 
+
+// ==========================================
+// MESSAGE PREVIEW
+// ==========================================
+
 function previewMessages() {
     let messages = getMessages();
 
@@ -382,6 +309,7 @@ function previewMessages() {
     if ($("messageType").value === "random") {
         messages = [...messages];
 
+        // Fisher-Yates shuffle
         for (let i = messages.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
 
@@ -392,6 +320,11 @@ function previewMessages() {
 
     showPreview(messages);
 }
+
+
+// ==========================================
+// COPY MESSAGES
+// ==========================================
 
 async function copyMessages() {
     const messages = getMessages();
@@ -404,10 +337,7 @@ async function copyMessages() {
     try {
         await navigator.clipboard.writeText(messages.join("\n"));
 
-        setStatus(
-            "plannerStatus",
-            "Messages copied to clipboard."
-        );
+        setStatus("plannerStatus", "Messages copied to clipboard.");
 
     } catch {
         setStatus(
@@ -439,6 +369,7 @@ async function startMonitor() {
     }
 }
 
+
 async function stopMonitor() {
     try {
         await api("/api/stop", {});
@@ -467,7 +398,7 @@ async function sendBatch() {
 
     const confirmed = window.confirm(
         "SEND CONFIRMATION\n\n" +
-        `You are about to send ${messages.length} message(s).\n\n` +
+        `You are about to send ${messages.length} message(s) to your configured groups.\n\n` +
         messages
             .map((message, index) => `${index + 1}. ${message}`)
             .join("\n\n") +
@@ -479,6 +410,7 @@ async function sendBatch() {
         return;
     }
 
+    // Save planner configuration first.
     const saved = await savePlanner();
 
     if (!saved) return;
@@ -490,7 +422,7 @@ async function sendBatch() {
 
         setStatus(
             "senderStatus",
-            `Batch started. ${result.count} message(s) queued.`
+            `Sender started. ${result.count} message(s) queued.`
         );
 
         await refreshState();
@@ -499,6 +431,7 @@ async function sendBatch() {
         setStatus("senderStatus", error.message);
     }
 }
+
 
 async function stopSender() {
     try {
@@ -520,6 +453,8 @@ async function stopSender() {
 
 function renderLogs(logs) {
     const container = $("liveLogs");
+
+    if (!container) return;
 
     container.replaceChildren();
 
@@ -545,6 +480,7 @@ function renderLogs(logs) {
     container.scrollTop = container.scrollHeight;
 }
 
+
 async function clearLogs() {
     try {
         await api("/api/logs/clear", {});
@@ -567,6 +503,7 @@ let initialized = false;
 let lastLogs = "";
 let refreshInProgress = false;
 
+
 async function refreshState() {
     if (refreshInProgress) return;
 
@@ -575,26 +512,23 @@ async function refreshState() {
     try {
         const result = await api("/api/state");
 
+        // Load saved settings only once.
         if (!initialized) {
             const config = await api("/api/config");
 
-            $("threadId").value = config.thread_id || "";
+            // Multiple groups support.
+            const savedThreadIds =
+                config.thread_ids ||
+                (config.thread_id ? splitValues(config.thread_id) : []);
+
+            $("threadId").value = Array.isArray(savedThreadIds)
+                ? savedThreadIds.join("\n")
+                : savedThreadIds;
+
             $("lockedName").value = config.locked_name || "";
             $("interval").value = config.interval || 15;
 
-            const nameChanger = config.name_changer || {};
-
-            if ($("nameChangerNames")) {
-                $("nameChangerNames").value =
-                    (nameChanger.names || []).join("\n");
-
-                $("nameMinDelay").value =
-                    nameChanger.min_delay || 10;
-
-                $("nameMaxDelay").value =
-                    nameChanger.max_delay || 20;
-            }
-
+            // Restore planner settings.
             const planner = config.planner || {};
 
             $("messages").value =
@@ -610,40 +544,42 @@ async function refreshState() {
                 planner.max_delay || 7;
 
             showPreview(getMessages());
+
             updateBatchPreview();
 
             initialized = true;
         }
 
-        setStatus(
-            "accountStatus",
-            result.account || "Not connected"
-        );
+        // Multiple connected accounts.
+        const accounts = result.accounts || [];
 
+        const accountText = accounts.length
+            ? accounts.map(name => `@${name}`).join(", ")
+            : (result.account || "Not connected");
+
+        setStatus("accountStatus", accountText);
+
+        // Monitor status.
         setStatus(
             "monitorStatus",
             result.monitor_running ? "ON" : "OFF"
         );
 
+        // Current group name.
         setStatus(
             "currentName",
             result.current_name || "—"
         );
 
-        setStatus(
-            "nameChangerStatus",
-            result.name_changer_running
-                ? "Name Changer is running."
-                : "Name Changer is stopped."
-        );
-
+        // Sender status.
         setStatus(
             "senderStatus",
             result.sender_running
-                ? "Batch sending in progress..."
+                ? "Message sending in progress..."
                 : "Sender idle."
         );
 
+        // Logs.
         const logs = result.logs || [];
         const signature = JSON.stringify(logs);
 
@@ -667,52 +603,45 @@ async function refreshState() {
 
 function initializeDashboard() {
 
+    // Login.
     $("loginBtn").addEventListener("click", login);
+
     $("logoutBtn").addEventListener("click", logout);
 
+    // Group settings.
     $("saveConfigBtn").addEventListener("click", saveConfig);
+
     $("startBtn").addEventListener("click", startMonitor);
+
     $("stopBtn").addEventListener("click", stopMonitor);
 
-    // Multiple group name changer
-    if ($("saveNameChangerBtn")) {
-        $("saveNameChangerBtn").addEventListener(
-            "click",
-            saveNameChangerConfig
-        );
-
-        $("startNameChangerBtn").addEventListener(
-            "click",
-            startNameChanger
-        );
-
-        $("stopNameChangerBtn").addEventListener(
-            "click",
-            stopNameChanger
-        );
-    }
-
+    // Planner.
     $("savePlannerBtn").addEventListener("click", savePlanner);
+
     $("previewBtn").addEventListener("click", previewMessages);
+
     $("copyBtn").addEventListener("click", copyMessages);
 
+    // Sender.
     $("sendBatchBtn").addEventListener("click", sendBatch);
+
     $("stopSenderBtn").addEventListener("click", stopSender);
 
+    // Live logs.
     $("clearLogsBtn").addEventListener("click", clearLogs);
 
+    // Live message preview.
     $("messages").addEventListener("input", () => {
         showPreview(getMessages());
         updateBatchPreview();
     });
 
-    $("messageType").addEventListener(
-        "change",
-        previewMessages
-    );
+    $("messageType").addEventListener("change", previewMessages);
 
+    // Initial load.
     refreshState();
 
+    // Refresh status and logs.
     setInterval(refreshState, 2500);
 }
 
@@ -721,7 +650,4 @@ function initializeDashboard() {
 // START APPLICATION
 // ==========================================
 
-document.addEventListener(
-    "DOMContentLoaded",
-    initializeDashboard
-);
+document.addEventListener("DOMContentLoaded", initializeDashboard);
