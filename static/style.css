@@ -1,389 +1,444 @@
 
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GROUP LOCKER - Dashboard</title>
-
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='style.css') }}">
-</head>
-
-<body>
-
-<div class="dashboard">
-
-    <!-- HEADER -->
-    <header class="header">
-        <h1>◎ GROUP LOCKER</h1>
-        <p>INSTAGRAM GROUP CONTROL PANEL</p>
-        <div class="header-dots">● ● ● ●</div>
-    </header>
-
-    <!-- 01 INSTAGRAM LOGIN -->
-    <section class="section">
-        <h2><span>01</span> INSTAGRAM LOGIN</h2>
-
-        <div class="panel">
-            <label for="sessionId">SESSION ID</label>
-
-            <input
-                type="password"
-                id="sessionId"
-                placeholder="Enter Instagram Session ID"
-                autocomplete="off"
-            >
-
-            <small>Never share your session token.</small>
-
-            <div class="button-row">
-                <button class="btn success" id="loginBtn">
-                    ➜ LOGIN
-                </button>
-
-                <button class="btn danger" id="logoutBtn">
-                    LOGOUT
-                </button>
-            </div>
-
-            <p id="loginStatus" class="status-text">
-                Not connected.
-            </p>
-        </div>
-    </section>
-
-    <!-- 02 GROUP CONFIGURATION -->
-    <section class="section">
-        <h2><span>02</span> GROUP CONFIGURATION</h2>
-
-        <div class="panel">
-            <div class="info-box">
-                <strong>Group Name Monitor</strong>
-                <p>
-                    Monitor the selected group's name and compare
-                    it with your configured locked name.
-                </p>
-            </div>
-
-            <label for="threadId">GROUP THREAD ID</label>
-
-            <input
-                type="text"
-                id="threadId"
-                placeholder="Enter Group Thread ID"
-            >
-
-            <label for="lockedName">LOCKED GROUP NAME</label>
-
-            <input
-                type="text"
-                id="lockedName"
-                placeholder="Enter Locked Group Name"
-            >
-
-            <label for="interval">NAME CHECK INTERVAL (SECONDS)</label>
-
-            <input
-                type="number"
-                id="interval"
-                min="1"
-                max="300"
-                value="15"
-            >
-
-            <label>CURRENT GROUP NAME</label>
-
-            <div class="display-box" id="currentName">—</div>
-
-            <button
-                class="btn success full-width"
-                id="saveConfigBtn"
-            >
-                SAVE GROUP SETTINGS
-            </button>
-        </div>
-    </section>
-
-    <!-- 03 MULTIPLE GROUP NAME CHANGER -->
-    <section class="section">
-        <h2><span>03</span> MULTIPLE GROUP NAME CHANGER</h2>
-
-        <div class="panel">
-            <div class="info-box">
-                <strong>Rotate Group Names</strong>
-                <p>
-                    Enter one group name per line. The changer cycles
-                    through the list and waits a random time between
-                    the minimum and maximum delay. Use Stop to end it.
-                </p>
-            </div>
-
-            <label for="nameChangerNames">
-                GROUP NAMES (ONE PER LINE)
-            </label>
-
-            <textarea
-                id="nameChangerNames"
-                rows="6"
-                placeholder="Welcome Everyone&#10;Good Morning Team&#10;Have a Great Day"
-            ></textarea>
-
-            <div class="two-column">
-                <div>
-                    <label for="nameMinDelay">
-                        MINIMUM DELAY (SECONDS)
-                    </label>
-
-                    <input
-                        type="number"
-                        id="nameMinDelay"
-                        min="1"
-                        max="3600"
-                        value="10"
-                    >
-                </div>
-
-                <div>
-                    <label for="nameMaxDelay">
-                        MAXIMUM DELAY (SECONDS)
-                    </label>
-
-                    <input
-                        type="number"
-                        id="nameMaxDelay"
-                        min="1"
-                        max="3600"
-                        value="20"
-                    >
-                </div>
-            </div>
-
-            <p id="nameChangerStatus" class="status-text">
-                Name Changer is stopped.
-            </p>
-
-            <div class="button-row">
-                <button
-                    class="btn secondary"
-                    id="saveNameChangerBtn"
-                    type="button"
-                >
-                    SAVE NAMES
-                </button>
-
-                <button
-                    class="btn success"
-                    id="startNameChangerBtn"
-                    type="button"
-                >
-                    ▶ START
-                </button>
-
-                <button
-                    class="btn danger"
-                    id="stopNameChangerBtn"
-                    type="button"
-                >
-                    ■ STOP
-                </button>
-            </div>
-        </div>
-    </section>
-
-    <!-- 04 MESSAGE PLANNER -->
-    <section class="section">
-        <h2><span>04</span> MESSAGE PLANNER</h2>
-
-        <div class="panel">
-            <div class="info-box">
-                <strong>Message Planner</strong>
-                <p>
-                    Prepare messages for your selected group.
-                    Preview, save and copy messages before sending.
-                </p>
-            </div>
-
-            <label for="messages">MESSAGES (ONE PER LINE)</label>
-
-            <textarea
-                id="messages"
-                rows="7"
-                placeholder="Hello everyone!&#10;How are you all?&#10;Good morning!&#10;Have a great day!"
-            ></textarea>
-
-            <label for="messageType">MESSAGE TYPE</label>
-
-            <select id="messageType">
-                <option value="random">Random</option>
-                <option value="sequential">Sequential</option>
-            </select>
-
-            <div class="two-column">
-                <div>
-                    <label for="minDelay">
-                        MINIMUM DELAY (SECONDS)
-                    </label>
-
-                    <input
-                        type="number"
-                        id="minDelay"
-                        min="1"
-                        max="3600"
-                        value="6"
-                    >
-                </div>
-
-                <div>
-                    <label for="maxDelay">
-                        MAXIMUM DELAY (SECONDS)
-                    </label>
-
-                    <input
-                        type="number"
-                        id="maxDelay"
-                        min="1"
-                        max="3600"
-                        value="7"
-                    >
-                </div>
-            </div>
-
-            <div class="preview-heading">
-                <label>MESSAGE PREVIEW</label>
-                <small>Updates as you type</small>
-            </div>
-
-            <div class="preview-box" id="messagePreview">
-                Enter messages to preview.
-            </div>
-
-            <div class="button-row planner-buttons">
-                <button class="btn success" id="previewBtn">
-                    PREVIEW
-                </button>
-
-                <button class="btn secondary" id="copyBtn">
-                    COPY MESSAGES
-                </button>
-
-                <button class="btn secondary" id="savePlannerBtn">
-                    SAVE SETTINGS
-                </button>
-            </div>
-
-            <p id="plannerStatus" class="status-text"></p>
-        </div>
-    </section>
-
-    <!-- 05 MESSAGE SENDER -->
-    <section class="section">
-        <h2><span>05</span> MESSAGE SENDER</h2>
-
-        <div class="panel">
-            <div class="info-box">
-                <strong>Confirmed Batch Sending</strong>
-
-                <p>
-                    Review your messages before sending them
-                    to the configured Instagram group.
-                </p>
-
-                <p>
-                    Each batch requires your confirmation and
-                    can contain a maximum of five messages.
-                </p>
-            </div>
-
-            <label>MESSAGES IN THIS BATCH</label>
-
-            <div class="preview-box" id="sendBatchPreview">
-                Save your planner messages to prepare a batch.
-            </div>
-
-            <p id="senderStatus" class="status-text">
-                Sender idle.
-            </p>
-
-            <div class="button-row">
-                <button class="btn success" id="sendBatchBtn">
-                    ▶ SEND BATCH
-                </button>
-
-                <button class="btn danger" id="stopSenderBtn">
-                    ■ STOP SENDER
-                </button>
-            </div>
-        </div>
-    </section>
-
-    <!-- 06 STATUS -->
-    <section class="section">
-        <h2><span>06</span> STATUS</h2>
-
-        <div class="status-grid">
-            <div class="status-card">
-                <strong id="monitorStatus">OFF</strong>
-                <small>Monitor Status</small>
-            </div>
-
-            <div class="status-card">
-                <strong id="accountStatus">Not connected</strong>
-                <small>Instagram Account</small>
-            </div>
-        </div>
-    </section>
-
-    <!-- 07 LIVE LOGS -->
-    <section class="section">
-        <h2><span>07</span> LIVE LOGS</h2>
-
-        <div class="panel log-panel">
-            <div id="liveLogs" class="logs">
-                <p>Waiting for activity...</p>
-            </div>
-
-            <button
-                class="btn secondary full-width"
-                id="clearLogsBtn"
-            >
-                CLEAR DISPLAYED LOGS
-            </button>
-        </div>
-    </section>
-
-    <!-- 08 CONTROLS -->
-    <section class="section">
-        <h2><span>08</span> CONTROLS</h2>
-
-        <div class="panel">
-            <strong>GROUP MONITOR</strong>
-
-            <p class="description">
-                Start or stop group-name monitoring.
-                Message sending has separate controls above.
-            </p>
-
-            <div class="button-row">
-                <button class="btn success" id="startBtn">
-                    ▶ START MONITOR
-                </button>
-
-                <button class="btn danger" id="stopBtn">
-                    ■ STOP MONITOR
-                </button>
-            </div>
-        </div>
-    </section>
-
-    <!-- FOOTER -->
-    <footer>
-        GROUP LOCKER • GROUP CONTROL PANEL
-    </footer>
-
-</div>
-
-<script src="{{ url_for('static', filename='app.js') }}"></script>
-
-</body>
-</html>
+/* =====================================
+   GROUP LOCKER - NEON DASHBOARD
+===================================== */
+
+:root {
+    --background: #08040e;
+    --panel: #160d21;
+    --input: #26152f;
+    --purple: #a020f0;
+    --cyan: #00e5ff;
+    --green: #00d6a0;
+    --red: #ed003d;
+    --white: #ffffff;
+    --muted: #b8a7c8;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    background: var(--background);
+    color: var(--white);
+    font-family: Arial, Helvetica, sans-serif;
+    min-height: 100vh;
+    padding: 35px 15px;
+}
+
+.dashboard {
+    width: 100%;
+    max-width: 560px;
+    margin: auto;
+}
+
+/* HEADER */
+
+.header {
+    text-align: center;
+    margin-bottom: 42px;
+}
+
+.header h1 {
+    font-size: 30px;
+    letter-spacing: 3px;
+    font-weight: 900;
+    text-shadow: 0 0 15px var(--purple);
+}
+
+.header p {
+    color: var(--cyan);
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    margin-top: 10px;
+}
+
+.header-dots {
+    color: var(--purple);
+    font-size: 12px;
+    letter-spacing: 3px;
+    margin-top: 13px;
+    text-shadow: 0 0 12px var(--purple);
+}
+
+/* SECTIONS */
+
+.section {
+    margin-bottom: 25px;
+}
+
+.section h2 {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    letter-spacing: 1.5px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 2px solid var(--purple);
+}
+
+.section h2 span {
+    border: 1px solid var(--purple);
+    color: var(--cyan);
+    padding: 5px 9px;
+    border-radius: 5px;
+    font-size: 14px;
+}
+
+/* PANELS */
+
+.panel {
+    background: var(--panel);
+    border: 1px solid #63308a;
+    border-radius: 15px;
+    padding: 16px;
+    box-shadow: 0 0 15px rgba(130, 30, 220, 0.08);
+}
+
+.panel > strong {
+    font-size: 14px;
+}
+
+/* INPUTS */
+
+label {
+    display: block;
+    color: var(--cyan);
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    margin: 15px 0 8px;
+}
+
+input,
+textarea,
+select {
+    width: 100%;
+    background: var(--input);
+    border: 1px solid #583477;
+    color: var(--white);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: inherit;
+    font-size: 13px;
+    outline: none;
+    transition: 0.2s;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+    border-color: var(--cyan);
+    box-shadow: 0 0 10px rgba(0, 229, 255, 0.15);
+}
+
+input::placeholder,
+textarea::placeholder {
+    color: #8c7b9b;
+}
+
+textarea {
+    resize: vertical;
+    min-height: 125px;
+    line-height: 1.6;
+    font-family: Consolas, monospace;
+}
+
+select {
+    cursor: pointer;
+    max-width: 180px;
+}
+
+small {
+    font-size: 10px;
+    color: var(--muted);
+}
+
+/* INFO BOX */
+
+.info-box {
+    background: #102531;
+    border: 1px solid #087b91;
+    border-radius: 10px;
+    padding: 13px;
+    margin-bottom: 16px;
+}
+
+.info-box strong {
+    font-size: 12px;
+}
+
+.info-box p {
+    font-size: 11px;
+    line-height: 1.6;
+    margin-top: 5px;
+    color: #e3f7ff;
+}
+
+/* BUTTONS */
+
+.button-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.btn {
+    flex: 1;
+    min-height: 40px;
+    border: none;
+    border-radius: 10px;
+    padding: 11px 8px;
+    font-size: 11px;
+    font-weight: 900;
+    cursor: pointer;
+    transition: 0.2s;
+}
+
+.btn:hover {
+    transform: translateY(-2px);
+    filter: brightness(1.15);
+}
+
+.btn:active {
+    transform: scale(0.98);
+}
+
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.success {
+    background: linear-gradient(100deg, #00d6a0, #00b78e);
+    color: #001b17;
+}
+
+.danger {
+    background: linear-gradient(100deg, #f00049, #d90036);
+    color: white;
+}
+
+.secondary {
+    background: #392047;
+    border: 1px solid #70428d;
+    color: white;
+}
+
+.full-width {
+    width: 100%;
+    margin-top: 16px;
+}
+
+/* STATUS TEXT */
+
+.status-text {
+    color: var(--cyan);
+    font-size: 11px;
+    margin-top: 12px;
+    min-height: 15px;
+}
+
+.display-box {
+    width: 100%;
+    background: var(--input);
+    border: 1px solid #583477;
+    border-radius: 9px;
+    padding: 12px;
+    color: var(--green);
+    font-size: 13px;
+    min-height: 40px;
+}
+
+/* MESSAGE PLANNER */
+
+.two-column {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.two-column label {
+    line-height: 1.5;
+    min-height: 24px;
+}
+
+.preview-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.preview-heading label {
+    color: white;
+    margin: 0;
+}
+
+.preview-heading small {
+    font-size: 9px;
+}
+
+.preview-box {
+    background: #071b24;
+    border: 1px solid #087b91;
+    border-radius: 10px;
+    min-height: 80px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 15px;
+    margin-top: 12px;
+    color: #e5faff;
+    font-size: 12px;
+    line-height: 1.8;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.planner-buttons {
+    margin-top: 16px;
+}
+
+.planner-buttons .btn {
+    font-size: 10px;
+}
+
+/* STATUS CARDS */
+
+.status-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.status-card {
+    background: var(--panel);
+    border: 1px solid #63308a;
+    border-radius: 12px;
+    min-height: 85px;
+    padding: 16px 8px;
+    text-align: center;
+}
+
+.status-card strong {
+    display: block;
+    color: var(--green);
+    font-size: 17px;
+    overflow-wrap: anywhere;
+}
+
+.status-card small {
+    display: block;
+    margin-top: 9px;
+}
+
+/* LIVE LOGS */
+
+.log-panel {
+    padding: 13px;
+}
+
+.logs {
+    height: 185px;
+    overflow-y: auto;
+    background: #08050d;
+    border: 1px solid #332143;
+    border-radius: 8px;
+    padding: 12px;
+    font-family: Consolas, monospace;
+    font-size: 10px;
+    line-height: 2;
+    overflow-wrap: anywhere;
+}
+
+.log-entry {
+    color: var(--green);
+    margin-bottom: 3px;
+}
+
+.log-entry.ERROR {
+    color: #ff5375;
+}
+
+.log-entry.WARN {
+    color: #ffc45c;
+}
+
+.log-entry.SUCCESS {
+    color: #00e6ad;
+}
+
+/* CONTROLS */
+
+.description {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.6;
+    margin-top: 7px;
+}
+
+/* FOOTER */
+
+footer {
+    text-align: center;
+    color: #806b91;
+    font-size: 10px;
+    letter-spacing: 2px;
+    padding: 25px 0;
+}
+
+/* SCROLLBAR */
+
+::-webkit-scrollbar {
+    width: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: #0b0611;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #69318a;
+    border-radius: 10px;
+}
+
+/* MOBILE RESPONSIVENESS */
+
+@media (max-width: 480px) {
+
+    body {
+        padding: 22px 12px;
+    }
+
+    .header h1 {
+        font-size: 25px;
+    }
+
+    .panel {
+        padding: 13px;
+    }
+
+    .two-column {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .planner-buttons {
+        flex-direction: column;
+    }
+
+    .button-row {
+        gap: 7px;
+    }
+
+    .btn {
+        font-size: 10px;
+    }
+}
