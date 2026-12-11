@@ -1,4 +1,4 @@
-
+```css
 /* =====================================
    DRACULA BOT - NEON DASHBOARD
 ===================================== */
@@ -13,6 +13,7 @@
   --red: #ed003d;
   --white: #fff;
   --muted: #b8a7c8;
+  --border: #63308a;
 }
 
 * {
@@ -21,8 +22,14 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
-  background: var(--background);
+  background:
+    radial-gradient(circle at top, #1a0928 0%, transparent 40%),
+    var(--background);
   color: var(--white);
   font-family: Arial, Helvetica, sans-serif;
   min-height: 100vh;
@@ -31,20 +38,27 @@ body {
 
 .dashboard {
   width: 100%;
-  max-width: 560px;
+  max-width: 600px;
   margin: auto;
 }
+
+/* =====================================
+   HEADER
+===================================== */
 
 .header {
   text-align: center;
   margin-bottom: 42px;
+  padding: 15px 0;
 }
 
 .header h1 {
-  font-size: 30px;
+  font-size: 32px;
   letter-spacing: 3px;
   font-weight: 900;
-  text-shadow: 0 0 15px var(--purple);
+  text-shadow:
+    0 0 10px var(--purple),
+    0 0 25px rgba(160, 32, 240, .5);
 }
 
 .header p {
@@ -63,8 +77,12 @@ body {
   text-shadow: 0 0 12px var(--purple);
 }
 
+/* =====================================
+   SECTIONS
+===================================== */
+
 .section {
-  margin-bottom: 25px;
+  margin-bottom: 27px;
 }
 
 .section h2 {
@@ -84,19 +102,34 @@ body {
   padding: 5px 9px;
   border-radius: 5px;
   font-size: 14px;
+  box-shadow: 0 0 10px rgba(160, 32, 240, .15);
 }
 
+/* =====================================
+   PANELS
+===================================== */
+
 .panel {
-  background: var(--panel);
-  border: 1px solid #63308a;
+  background: linear-gradient(145deg, #1b1027, #120a1b);
+  border: 1px solid var(--border);
   border-radius: 15px;
-  padding: 16px;
-  box-shadow: 0 0 15px rgba(130, 30, 220, .08);
+  padding: 17px;
+  box-shadow: 0 0 18px rgba(130, 30, 220, .09);
+  transition: border-color .2s, box-shadow .2s;
+}
+
+.panel:hover {
+  border-color: #8040a8;
+  box-shadow: 0 0 22px rgba(130, 30, 220, .13);
 }
 
 .panel > strong {
   font-size: 14px;
 }
+
+/* =====================================
+   INPUTS
+===================================== */
 
 label {
   display: block;
@@ -151,8 +184,12 @@ small {
   color: var(--muted);
 }
 
+/* =====================================
+   INFO BOXES
+===================================== */
+
 .info-box {
-  background: #102531;
+  background: linear-gradient(120deg, #102531, #10202c);
   border: 1px solid #087b91;
   border-radius: 10px;
   padding: 13px;
@@ -161,14 +198,19 @@ small {
 
 .info-box strong {
   font-size: 12px;
+  color: var(--cyan);
 }
 
 .info-box p {
   font-size: 11px;
-  line-height: 1.6;
+  line-height: 1.7;
   margin-top: 5px;
   color: #e3f7ff;
 }
+
+/* =====================================
+   BUTTONS
+===================================== */
 
 .button-row {
   display: flex;
@@ -178,7 +220,7 @@ small {
 
 .btn {
   flex: 1;
-  min-height: 40px;
+  min-height: 42px;
   border: none;
   border-radius: 10px;
   padding: 11px 8px;
@@ -191,6 +233,7 @@ small {
 .btn:hover {
   transform: translateY(-2px);
   filter: brightness(1.15);
+  box-shadow: 0 5px 15px rgba(0, 0, 0, .2);
 }
 
 .btn:active {
@@ -198,9 +241,10 @@ small {
 }
 
 .btn:disabled {
-  opacity: .5;
+  opacity: .45;
   cursor: not-allowed;
   transform: none;
+  box-shadow: none;
 }
 
 .success {
@@ -224,11 +268,17 @@ small {
   margin-top: 16px;
 }
 
+/* =====================================
+   STATUS TEXT
+===================================== */
+
 .status-text {
   color: var(--cyan);
   font-size: 11px;
   margin-top: 12px;
   min-height: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .display-box {
@@ -241,6 +291,10 @@ small {
   font-size: 13px;
   min-height: 40px;
 }
+
+/* =====================================
+   MESSAGE PLANNER
+===================================== */
 
 .two-column {
   display: grid;
@@ -275,7 +329,7 @@ small {
   border: 1px solid #087b91;
   border-radius: 10px;
   min-height: 80px;
-  max-height: 240px;
+  max-height: 260px;
   overflow-y: auto;
   padding: 15px;
   margin-top: 12px;
@@ -294,97 +348,12 @@ small {
   font-size: 10px;
 }
 
-.status-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
-.status-card {
-  background: var(--panel);
-  border: 1px solid #63308a;
-  border-radius: 12px;
-  min-height: 85px;
-  padding: 16px 8px;
-  text-align: center;
-}
-
-.status-card strong {
-  display: block;
-  color: var(--green);
-  font-size: 17px;
-  overflow-wrap: anywhere;
-}
-
-.status-card small {
-  display: block;
-  margin-top: 9px;
-}
-
-.log-panel {
-  padding: 13px;
-}
-
-.logs {
-  height: 185px;
-  overflow-y: auto;
-  background: #08050d;
-  border: 1px solid #332143;
-  border-radius: 8px;
-  padding: 12px;
-  font-family: Consolas, monospace;
-  font-size: 10px;
-  line-height: 2;
-  overflow-wrap: anywhere;
-}
-
-.log-entry {
-  color: var(--green);
-  margin-bottom: 3px;
-}
-
-.log-entry.ERROR {
-  color: #ff5375;
-}
-
-.log-entry.WARN {
-  color: #ffc45c;
-}
-
-.log-entry.SUCCESS {
-  color: #00e6ad;
-}
-
-.description {
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
-  margin-top: 7px;
-}
-
-footer {
-  text-align: center;
-  color: #806b91;
-  font-size: 10px;
-  letter-spacing: 2px;
-  padding: 25px 0;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: #0b0611;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #69318a;
-  border-radius: 10px;
+.sender-info {
+  margin-top: 20px;
 }
 
 /* =====================================
-   MULTI-ACCOUNT CONTROLS
+   ACCOUNT LIST
 ===================================== */
 
 .compact-textarea {
@@ -399,12 +368,22 @@ footer {
   overflow-wrap: anywhere;
 }
 
+/* =====================================
+   GROUP CONFIGURATION
+===================================== */
+
 .group-card {
   border: 1px solid #583477;
   background: #100919;
   border-radius: 12px;
   padding: 13px;
   margin: 12px 0;
+  transition: border-color .2s, box-shadow .2s;
+}
+
+.group-card:hover {
+  border-color: var(--purple);
+  box-shadow: 0 0 12px rgba(160, 32, 240, .1);
 }
 
 .group-card h3 {
@@ -441,14 +420,15 @@ footer {
 .rotation-status {
   background: linear-gradient(
     135deg,
-    rgba(160, 32, 240, .13),
-    rgba(0, 229, 255, .07)
+    rgba(160, 32, 240, .16),
+    rgba(0, 229, 255, .08)
   );
   border: 1px solid #63308a;
   border-radius: 12px;
-  padding: 15px;
+  padding: 16px;
   margin-bottom: 14px;
-  box-shadow: inset 0 0 15px rgba(160, 32, 240, .05);
+  box-shadow: inset 0 0 18px rgba(160, 32, 240, .06);
+  transition: border-color .2s, box-shadow .2s;
 }
 
 .rotation-status strong {
@@ -473,7 +453,7 @@ footer {
 #rotation-message {
   border-left: 2px solid var(--cyan);
   padding-left: 10px;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
 #rotation-start-btn,
@@ -496,14 +476,19 @@ footer {
   background: linear-gradient(100deg, #f00049, #b90035);
 }
 
-/* Rotation status variants */
+/* Rotation states */
 
 .rotation-status.is-running {
   border-color: var(--green);
+  box-shadow: 0 0 14px rgba(0, 214, 160, .12);
 }
 
 .rotation-status.is-running strong {
   color: var(--green);
+}
+
+.rotation-status.is-idle {
+  border-color: #63308a;
 }
 
 .rotation-status.is-idle strong {
@@ -512,6 +497,7 @@ footer {
 
 .rotation-status.is-warning {
   border-color: #ffc45c;
+  box-shadow: 0 0 14px rgba(255, 196, 92, .1);
 }
 
 .rotation-status.is-warning strong {
@@ -528,6 +514,121 @@ footer {
 }
 
 /* =====================================
+   STATUS GRID
+===================================== */
+
+.status-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.status-card {
+  background: var(--panel);
+  border: 1px solid #63308a;
+  border-radius: 12px;
+  min-height: 85px;
+  padding: 16px 8px;
+  text-align: center;
+  transition: .2s;
+}
+
+.status-card:hover {
+  border-color: var(--cyan);
+  box-shadow: 0 0 12px rgba(0, 229, 255, .08);
+}
+
+.status-card strong {
+  display: block;
+  color: var(--green);
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.status-card small {
+  display: block;
+  margin-top: 9px;
+}
+
+/* =====================================
+   LIVE LOGS
+===================================== */
+
+.log-panel {
+  padding: 13px;
+}
+
+.logs {
+  height: 185px;
+  overflow-y: auto;
+  background: #08050d;
+  border: 1px solid #332143;
+  border-radius: 8px;
+  padding: 12px;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  line-height: 2;
+  overflow-wrap: anywhere;
+}
+
+.log-entry {
+  color: var(--green);
+  margin-bottom: 3px;
+}
+
+.log-entry.ERROR {
+  color: #ff5375;
+}
+
+.log-entry.WARN {
+  color: #ffc45c;
+}
+
+.log-entry.SUCCESS {
+  color: #00e6ad;
+}
+
+/* =====================================
+   DESCRIPTION / FOOTER
+===================================== */
+
+.description {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  margin-top: 7px;
+}
+
+footer {
+  text-align: center;
+  color: #806b91;
+  font-size: 10px;
+  letter-spacing: 2px;
+  padding: 25px 0;
+}
+
+/* =====================================
+   SCROLLBARS
+===================================== */
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0611;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #69318a;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--purple);
+}
+
+/* =====================================
    RESPONSIVE LAYOUT
 ===================================== */
 
@@ -536,12 +637,26 @@ footer {
     padding: 22px 12px;
   }
 
+  .header {
+    margin-bottom: 30px;
+  }
+
   .header h1 {
     font-size: 25px;
   }
 
+  .header p {
+    font-size: 9px;
+    letter-spacing: 3px;
+  }
+
   .panel {
     padding: 13px;
+  }
+
+  .section h2 {
+    font-size: 10px;
+    gap: 8px;
   }
 
   .two-column {
@@ -556,6 +671,7 @@ footer {
 
   .btn {
     font-size: 10px;
+    padding: 10px 6px;
   }
 
   #rotation-panel .button-row {
@@ -565,4 +681,24 @@ footer {
   #rotation-panel .btn {
     width: 100%;
   }
+
+  .preview-box {
+    font-size: 11px;
+  }
 }
+
+@media (max-width: 350px) {
+  .header h1 {
+    font-size: 21px;
+  }
+
+  .section h2 {
+    font-size: 9px;
+    letter-spacing: 1px;
+  }
+
+  .status-card strong {
+    font-size: 15px;
+  }
+}
+```
