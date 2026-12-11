@@ -1,312 +1,364 @@
-```html
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#100b14">
-  <title>DRACULA BOT - Instagram Dashboard</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>INSTA BOT - Group Dashboard</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='style.css') }}">
 </head>
+
 <body>
+
 <div class="dashboard">
 
-  <header class="header">
-    <h1>◎ DRACULA BOT</h1>
-    <p>INSTAGRAM GROUP DASHBOARD</p>
-    <div class="header-dots">● ● ● ●</div>
-  </header>
+    <!-- HEADER -->
+    <header class="header">
+        <h1>◎ INSTA BOT</h1>
+        <p>INSTAGRAM GROUP DASHBOARD</p>
+        <div class="header-dots">● ● ● ●</div>
+    </header>
 
-  <!-- 01: INSTAGRAM SESSIONS -->
-  <section class="section">
-    <h2><span>01</span> INSTAGRAM SESSIONS</h2>
-    <div class="panel">
-      <div class="info-box">
-        <strong>Connect multiple accounts</strong>
-        <p>
-          Paste session IDs separated by commas. Credentials are used
-          in memory only and are not written to the settings file.
-          Use only accounts you control.
-        </p>
-      </div>
 
-      <label for="session-ids">SESSION IDS (COMMA-SEPARATED)</label>
-      <textarea id="session-ids"
-        class="compact-textarea"
-        placeholder="session_id_1, session_id_2, session_id_3"
-        autocomplete="off"></textarea>
+    <!-- 01 INSTAGRAM LOGIN -->
+    <section class="section">
 
-      <div class="button-row">
-        <button class="btn success" id="login-btn">➜ CONNECT SESSIONS</button>
-        <button class="btn danger" id="logout-btn">LOG OUT ALL</button>
-      </div>
+        <h2><span>01</span> INSTAGRAM LOGIN</h2>
 
-      <p id="login-status" class="status-text">No accounts connected.</p>
-      <div id="connected-accounts" class="account-list">
-        No connected accounts.
-      </div>
-    </div>
-  </section>
+        <div class="panel">
 
-  <!-- 02: GROUP CONFIGURATION -->
-  <section class="section">
-    <h2><span>02</span> SESSION / GROUP CONFIGURATION</h2>
-    <div class="panel">
-      <div class="info-box">
-        <strong>Independent group monitors</strong>
-        <p>
-          Add one row for every account/group pair. Each row keeps its
-          own thread ID, locked name, check interval, and message plan.
-          A name mismatch is automatically restored to the locked group
-          name. Each session/group pair is monitored independently.
-        </p>
-      </div>
+            <label for="sessionId">INSTAGRAM SESSION IDs</label>
 
-      <div id="groups-list"></div>
+            <textarea
+                id="sessionId"
+                rows="4"
+                placeholder="Enter Session IDs&#10;Session 1&#10;Session 2&#10;Session 3"
+                autocomplete="off"
+                spellcheck="false"
+            ></textarea>
 
-      <div class="button-row">
-        <button class="btn secondary" id="add-group-btn">＋ ADD GROUP</button>
-        <button class="btn success" id="save-groups-btn">SAVE ALL GROUPS</button>
-      </div>
+            <small>
+                Enter multiple session IDs separated by commas or new lines.
+                Sessions are saved by the backend after successful login.
+                Never share your session tokens.
+            </small>
 
-      <p id="group-status" class="status-text">
-        Connect accounts, then add a group.
-      </p>
-    </div>
-  </section>
+            <div class="button-row">
 
-  <!-- 03: MESSAGE PLANNER -->
-  <section class="section">
-    <h2><span>03</span> MESSAGE PLANNER</h2>
-    <div class="panel">
+                <button class="btn success" id="loginBtn">
+                    ➜ LOGIN
+                </button>
 
-      <div class="info-box">
-        <strong>Per-group message preparation</strong>
-        <p>
-          Enter messages separated by commas or on separate lines.
-          Choose sequential or random order and set the minimum and
-          maximum delay. The existing repeat sender operates on one
-          selected account/group at a time.
-        </p>
-      </div>
+                <button class="btn danger" id="logoutBtn">
+                    LOGOUT
+                </button>
 
-      <label for="group-account">SELECT SESSION / GROUP</label>
-      <select id="group-account">
-        <option value="">Save a group configuration first</option>
-      </select>
+            </div>
 
-      <label for="thread-id">THREAD ID</label>
-      <input id="thread-id"
-        type="text"
-        placeholder="Instagram group thread ID">
+            <p id="loginStatus" class="status-text">
+                Not connected.
+            </p>
 
-      <label for="locked-name">LOCKED GROUP NAME</label>
-      <input id="locked-name"
-        type="text"
-        placeholder="Enter the group name">
-
-      <label for="messages">MESSAGES (COMMA-SEPARATED OR ONE PER LINE)</label>
-      <textarea id="messages"
-        rows="7"
-        placeholder="Hello everyone!, How are you all?, Good morning!, Have a great day!"></textarea>
-
-      <label for="message-mode">MESSAGE ORDER</label>
-      <select id="message-mode">
-        <option value="sequential">Sequential</option>
-        <option value="random">Random</option>
-      </select>
-
-      <div class="two-column">
-        <div>
-          <label for="min-delay">MINIMUM GAP (SECONDS)</label>
-          <input type="number"
-            id="min-delay"
-            min="1"
-            max="3600"
-            value="6">
         </div>
-        <div>
-          <label for="max-delay">MAXIMUM GAP (SECONDS)</label>
-          <input type="number"
-            id="max-delay"
-            min="1"
-            max="3600"
-            value="7">
+    </section>
+
+
+    <!-- 02 GROUP CONFIGURATION -->
+    <section class="section">
+
+        <h2><span>02</span> GROUP CONFIGURATION</h2>
+
+        <div class="panel">
+
+            <div class="info-box">
+                <strong>Group Name Monitor</strong>
+                <p>
+                    Monitor multiple groups and compare their names
+                    with your configured locked group name.
+                </p>
+                <p>
+                    Groups are checked one by one. All connected
+                    sessions are checked for each group.
+                </p>
+            </div>
+
+            <label for="threadId">GROUP THREAD IDs</label>
+
+            <textarea
+                id="threadId"
+                rows="4"
+                placeholder="Enter Group Thread IDs&#10;503820158&#10;983259085"
+                spellcheck="false"
+            ></textarea>
+
+            <small>
+                Enter multiple Thread IDs separated by commas or new lines.
+            </small>
+
+            <label for="lockedName">LOCKED GROUP NAME</label>
+
+            <input
+                type="text"
+                id="lockedName"
+                placeholder="Enter Locked Group Name"
+            >
+
+            <label for="interval">NAME CHECK INTERVAL (SECONDS)</label>
+
+            <input
+                type="number"
+                id="interval"
+                min="1"
+                max="300"
+                value="15"
+            >
+
+            <label>CURRENT GROUP NAME</label>
+
+            <div class="display-box" id="currentName">
+                —
+            </div>
+
+            <button
+                class="btn success full-width"
+                id="saveConfigBtn"
+            >
+                SAVE GROUP SETTINGS
+            </button>
+
         </div>
-      </div>
+    </section>
 
-      <div class="preview-heading">
-        <label>MESSAGE PREVIEW</label>
-        <small>Updates as you type</small>
-      </div>
 
-      <div class="preview-box" id="message-preview">
-        Choose a group and enter messages.
-      </div>
+    <!-- 03 MESSAGE PLANNER -->
+    <section class="section">
 
-      <div class="button-row planner-buttons">
-        <button class="btn success" id="preview-btn">PREVIEW</button>
-        <button class="btn secondary" id="copy-btn">COPY MESSAGES</button>
-        <button class="btn secondary" id="save-planner-btn">SAVE TO GROUP</button>
-      </div>
+        <h2><span>03</span> MESSAGE PLANNER</h2>
 
-      <p id="planner-status" class="status-text"></p>
+        <div class="panel">
 
-      <div class="info-box sender-info">
-        <strong>REPEAT SENDER</strong>
-        <p>
-          Starts the saved message list for the selected account/group
-          only. It repeats until stopped. It does not automatically
-          rotate sending across multiple accounts.
-        </p>
-      </div>
+            <div class="info-box">
+                <strong>Message Planner</strong>
+                <p>
+                    Prepare messages for your configured groups.
+                    Preview, save and copy messages before sending.
+                </p>
+            </div>
 
-      <div class="button-row">
-        <button class="btn success" id="start-sender-btn">▶ START SENDER</button>
-        <button class="btn danger" id="stop-sender-btn">■ STOP SENDER</button>
-      </div>
+            <label for="messages">MESSAGES (ONE PER LINE)</label>
 
-      <p id="sender-status" class="status-text">Sender idle.</p>
-    </div>
-  </section>
+            <textarea
+                id="messages"
+                rows="7"
+                placeholder="Hello everyone!&#10;How are you all?&#10;Good morning!&#10;Have a great day!"
+            ></textarea>
 
-  <!-- 04: GUIDED ROTATION -->
-  <section class="section">
-    <h2><span>04</span> GUIDED ACCOUNT / GROUP ROTATION</h2>
+            <label for="messageType">MESSAGE TYPE</label>
 
-    <div class="panel">
-      <div class="info-box">
-        <strong>DRACULA ROTATION SEQUENCE</strong>
-        <p>
-          Move through the configured account/group combinations in
-          order. Each step prepares a batch of 4–5 messages for review.
-          Manually send the prepared messages and confirm before moving
-          to the next account/group. Group-name monitoring remains
-          independent.
-        </p>
-      </div>
+            <select id="messageType">
+                <option value="random">Random</option>
+                <option value="sequential">Sequential</option>
+            </select>
 
-      <div id="rotation-panel">
+            <div class="two-column">
 
-        <div class="rotation-status">
-          <strong id="rotation-status">ROTATION IDLE</strong>
-          <p id="rotation-description" class="description">
-            Save your groups and start a guided rotation.
-          </p>
+                <div>
+                    <label for="minDelay">
+                        MINIMUM DELAY (SECONDS)
+                    </label>
+
+                    <input
+                        type="number"
+                        id="minDelay"
+                        min="1"
+                        max="3600"
+                        value="6"
+                    >
+                </div>
+
+                <div>
+                    <label for="maxDelay">
+                        MAXIMUM DELAY (SECONDS)
+                    </label>
+
+                    <input
+                        type="number"
+                        id="maxDelay"
+                        min="1"
+                        max="3600"
+                        value="7"
+                    >
+                </div>
+
+            </div>
+
+            <div class="preview-heading">
+                <label>MESSAGE PREVIEW</label>
+                <small>Updates as you type</small>
+            </div>
+
+            <div class="preview-box" id="messagePreview">
+                Enter messages to preview.
+            </div>
+
+            <div class="button-row planner-buttons">
+
+                <button class="btn success" id="previewBtn">
+                    PREVIEW
+                </button>
+
+                <button class="btn secondary" id="copyBtn">
+                    COPY MESSAGES
+                </button>
+
+                <button class="btn secondary" id="savePlannerBtn">
+                    SAVE SETTINGS
+                </button>
+
+            </div>
+
+            <p id="plannerStatus" class="status-text"></p>
+
+        </div>
+    </section>
+
+
+    <!-- 04 MESSAGE SENDER -->
+    <section class="section">
+
+        <h2><span>04</span> MESSAGE SENDER</h2>
+
+        <div class="panel">
+
+            <div class="info-box">
+                <strong>Confirmed Batch Sending</strong>
+
+                <p>
+                    Review your messages before sending them
+                    to your configured Instagram groups.
+                </p>
+
+                <p>
+                    Each batch requires your confirmation and
+                    can contain a maximum of five messages.
+                </p>
+            </div>
+
+            <label>MESSAGES IN THIS BATCH</label>
+
+            <div
+                class="preview-box"
+                id="sendBatchPreview"
+            >
+                Save your planner messages to prepare a batch.
+            </div>
+
+            <p id="senderStatus" class="status-text">
+                Sender idle.
+            </p>
+
+            <div class="button-row">
+
+                <button class="btn success" id="sendBatchBtn">
+                    ▶ SEND BATCH
+                </button>
+
+                <button class="btn danger" id="stopSenderBtn">
+                    ■ STOP SENDER
+                </button>
+
+            </div>
+
+        </div>
+    </section>
+
+
+    <!-- 05 STATUS -->
+    <section class="section">
+
+        <h2><span>05</span> STATUS</h2>
+
+        <div class="status-grid">
+
+            <div class="status-card">
+                <strong id="monitorStatus">OFF</strong>
+                <small>Monitor Status</small>
+            </div>
+
+            <div class="status-card">
+                <strong id="accountStatus">Not connected</strong>
+                <small>Instagram Account(s)</small>
+            </div>
+
         </div>
 
-        <div class="preview-box" id="rotation-current">
-          No active rotation step.
+    </section>
+
+
+    <!-- 06 LIVE LOGS -->
+    <section class="section">
+
+        <h2><span>06</span> LIVE LOGS</h2>
+
+        <div class="panel log-panel">
+
+            <div id="liveLogs" class="logs">
+                <p>Waiting for activity...</p>
+            </div>
+
+            <button
+                class="btn secondary full-width"
+                id="clearLogsBtn"
+            >
+                CLEAR DISPLAYED LOGS
+            </button>
+
         </div>
+    </section>
 
-        <div class="button-row">
-          <button class="btn success" id="rotation-start-btn">
-            ▶ START ROTATION
-          </button>
 
-          <button class="btn secondary" id="rotation-next-btn">
-            ✓ CONFIRM & NEXT
-          </button>
+    <!-- 07 CONTROLS -->
+    <section class="section">
 
-          <button class="btn danger" id="rotation-stop-btn">
-            ■ STOP ROTATION
-          </button>
+        <h2><span>07</span> CONTROLS</h2>
+
+        <div class="panel">
+
+            <strong>GROUP MONITOR</strong>
+
+            <p class="description">
+                Start or stop group-name monitoring.
+                Message sending has separate controls above.
+            </p>
+
+            <div class="button-row">
+
+                <button class="btn success" id="startBtn">
+                    ▶ START MONITOR
+                </button>
+
+                <button class="btn danger" id="stopBtn">
+                    ■ STOP MONITOR
+                </button>
+
+            </div>
+
         </div>
+    </section>
 
-        <p class="status-text" id="rotation-message">
-          Rotation is waiting to start.
-        </p>
-      </div>
-    </div>
-  </section>
 
-  <!-- 05: WORKFLOW PREVIEW -->
-  <section class="section">
-    <h2><span>05</span> ROUND-ROBIN WORKFLOW PREVIEW</h2>
-    <div class="panel">
-      <div class="info-box">
-        <strong>CONFIGURATION ORDER</strong>
-        <p>
-          Preview the configured account/group order. Guided rotation
-          prepares batches for manual sending and confirmation.
-          Group monitors run independently.
-        </p>
-      </div>
+    <!-- FOOTER -->
+    <footer>
+        INSTA BOT • GROUP DASHBOARD
+    </footer>
 
-      <div id="workflow-preview" class="preview-box">
-        Save your session/group rows to view the order.
-      </div>
-    </div>
-  </section>
-
-  <!-- 06: STATUS -->
-  <section class="section">
-    <h2><span>06</span> STATUS</h2>
-    <div class="status-grid">
-      <div class="status-card">
-        <strong id="monitor-status">OFF</strong>
-        <small>Group Monitors</small>
-      </div>
-
-      <div class="status-card">
-        <strong id="account-count">0</strong>
-        <small>Connected Accounts</small>
-      </div>
-
-      <div class="status-card">
-        <strong id="group-count">0</strong>
-        <small>Configured Groups</small>
-      </div>
-
-      <div class="status-card">
-        <strong id="running-count">0</strong>
-        <small>Active Monitors</small>
-      </div>
-    </div>
-  </section>
-
-  <!-- 07: LIVE LOGS -->
-  <section class="section">
-    <h2><span>07</span> LIVE LOGS</h2>
-    <div class="panel log-panel">
-      <div id="logs-list" class="logs">
-        <p>Waiting for activity...</p>
-      </div>
-
-      <button class="btn secondary full-width" id="clear-logs-btn">
-        CLEAR DISPLAYED LOGS
-      </button>
-    </div>
-  </section>
-
-  <!-- 08: MONITOR CONTROLS -->
-  <section class="section">
-    <h2><span>08</span> MONITOR CONTROLS</h2>
-    <div class="panel">
-      <strong>ALL CONFIGURED GROUPS</strong>
-      <p class="description">
-        Start or stop each saved session/group monitor. Every pair
-        runs independently using its assigned account and thread ID.
-      </p>
-
-      <div class="button-row">
-        <button class="btn success" id="start-monitor-btn">
-          ▶ START ALL MONITORS
-        </button>
-
-        <button class="btn danger" id="stop-monitor-btn">
-          ■ STOP ALL MONITORS
-        </button>
-      </div>
-
-      <p id="monitor-control-status" class="status-text"></p>
-    </div>
-  </section>
-
-  <footer>DRACULA BOT • INSTAGRAM GROUP DASHBOARD</footer>
 </div>
 
+
+<!-- JAVASCRIPT -->
 <script src="{{ url_for('static', filename='app.js') }}"></script>
+
 </body>
 </html>
-```
