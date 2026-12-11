@@ -1,407 +1,278 @@
 
 import os
 import json
-import threading
-import uuid
 import random
+import threading
+import logging
+
 from pathlib import Path
 from datetime import datetime
 from flask import Flask, render_template, request, jsonify
 from instagrapi import Client
 
-APP_NAME = "Dracula Bot"
-
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get(
-    "SECRET_KEY", "change-this-secret-key"
-)
-app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
+SESSION_FILE = Path(os.environ.get("SESSION_FILE", "session.json"))
 
 state_lock = threading.RLock()
-clients_lock = threading.RLock()
-
-# Session credentials remain memory-only.
-clients = {}
-client_operation_locks = {}
-account_order = []
-
-# Independent group monitors.
-monitors = {}
-groups = []
-
-# Existing single-group sender.
-sender_thread = None
-sender_stop = threading.Event()
+client_lock = threading.RLock()
+monitor_lock = threading.Lock()
 sender_lock = threading.Lock()
-sender_running = False
-sender_target = ""
+name_changer_lock = threading.Lock()
+session_restore_lock = threading.Lock()
 
-# Account/group rotation controller.
-rotation_thread = None
-rotation_stop = threading.Event()
-rotation_lock = threading.RLock()
-rotation_approval = threading.Event()
+client = None
+monitor_thread = None
+sender_thread = None
+name_changer_thread = None
 
-rotation_running = False
-rotation_waiting = False
-rotation_active = {}
-rotation_index = 0
-rotation_cycle = 0
-rotation_items = []
-rotation_batch = []
-rotation_switch_delay = 5
-rotation_progress = "Idle"
+monitor_stop = threading.Event()
+sender_stop = threading.Event()
+name_changer_stop = threading.Event()
 
-logs = []
+session_restore_started = False
+
+state = {
+    "account": None,
+    "thread_id": "",
+    "locked_name": "",
+    "interval": 15,
+    "current_name": "—",
+    "monitor_running": False,
+    "sender_running": False,
+    "name_changer_running": False,
+    "session_status": "not_checked",
+
+    "planner": {
+        "messages": [],
+        "message_type": "sequential",
+        "min_delay": 6,
+        "max_delay": 7
+    },
+
+    "name_changer": {
+        "names": [],
+        "min_delay": 10,
+        "max_delay": 20
+    },
+
+    "logs": []
+}
 
 
-# -------------------------------------
+# -------------------------------
 # LOGGING
-# -------------------------------------
+# -------------------------------
 
-def log(message, level="INFO"):
-    with state_lock:
-        logs.append({
-            "time": datetime.now().strftime("%H:%M:%S"),
-            "level": level,
-            "message": str(message)
-        })
-        del logs[:-250]
-
-
-# -------------------------------------
-# GROUP CONFIGURATION
-# -------------------------------------
-
-def safe_group(group):
-    return {
-        "id": group.get("id"),
-        "account": group.get("account", ""),
-        "thread_id": group.get("thread_id", ""),
-        "locked_name": group.get("locked_name", ""),
-        "interval": group.get("interval", 15),
-        "messages": group.get("messages", []),
-        "message_type": group.get("message_type", "sequential"),
-        "min_delay": group.get("min_delay", 6),
-        "max_delay": group.get("max_delay", 7),
-        "current_name": group.get("current_name", "—"),
-        "monitor_running": group.get("monitor_running", False),
-        "last_checked": group.get("last_checked", "—")
+def log(message):
+    entry = {
+        "time": datetime.now().strftime("%H:%M:%S"),
+        "message": str(message)
     }
 
+    with state_lock:
+        state["logs"].append(entry)
+        state["logs"] = state["logs"][-150:]
+
+
+# -------------------------------
+# CONFIGURATION
+# -------------------------------
 
 def save_config():
     with state_lock:
-        payload = {
-            "groups": [safe_group(g) for g in groups]
+        data = {
+            "thread_id": state["thread_id"],
+            "locked_name": state["locked_name"],
+            "interval": state["interval"],
+            "planner": state["planner"],
+            "name_changer": state["name_changer"]
         }
 
     try:
         DATA_FILE.write_text(
-            json.dumps(payload, indent=2),
+            json.dumps(data, indent=2),
             encoding="utf-8"
         )
     except Exception as exc:
-        log(f"Could not save settings: {exc}", "ERROR")
+        log(f"Could not save config: {exc}")
 
 
 def load_config():
-    global groups
-
     if not DATA_FILE.exists():
         return
 
     try:
-        payload = json.loads(
+        data = json.loads(
             DATA_FILE.read_text(encoding="utf-8")
         )
 
-        groups = []
-
-        for item in payload.get("groups", []):
-            group = safe_group(item)
-            group["id"] = (
-                group.get("id") or uuid.uuid4().hex[:10]
+        with state_lock:
+            state["thread_id"] = str(
+                data.get("thread_id", "")
             )
-            group["monitor_running"] = False
-            groups.append(group)
+
+            state["locked_name"] = str(
+                data.get("locked_name", "")
+            )
+
+            state["interval"] = int(
+                data.get("interval", 15)
+            )
+
+            state["planner"].update(
+                data.get("planner", {})
+            )
+
+            state["name_changer"].update(
+                data.get("name_changer", {})
+            )
 
     except Exception as exc:
-        log(f"Could not load saved settings: {exc}", "ERROR")
+        logging.exception("Config load failed: %s", exc)
 
 
-# -------------------------------------
-# ACCOUNT HELPERS
-# -------------------------------------
+# -------------------------------
+# SESSION STORAGE
+# -------------------------------
 
-def get_client(account):
-    with clients_lock:
-        return (
-            clients.get(account),
-            client_operation_locks.get(account)
+def save_session(session_id):
+    """Save the session ID locally with restricted file permissions."""
+
+    try:
+        SESSION_FILE.parent.mkdir(
+            parents=True,
+            exist_ok=True
         )
 
+        SESSION_FILE.write_text(
+            json.dumps({
+                "sessionid": session_id
+            }),
+            encoding="utf-8"
+        )
 
-def get_rotation_items():
-    """
-    Build the order:
-    Thread 1 / Account 1
-    Thread 1 / Account 2
-    Thread 2 / Account 1
-    Thread 2 / Account 2
+        try:
+            os.chmod(SESSION_FILE, 0o600)
+        except OSError:
+            pass
 
-    A separate saved configuration is required for
-    each account/thread combination.
-    """
+        log("Instagram session saved securely.")
 
-    with state_lock:
-        configured = [dict(g) for g in groups]
-
-    with clients_lock:
-        ordered_accounts = [
-            account for account in account_order
-            if account in clients
-        ]
-
-        for account in clients:
-            if account not in ordered_accounts:
-                ordered_accounts.append(account)
-
-    thread_ids = []
-
-    for group in configured:
-        thread_id = group.get("thread_id", "")
-
-        if thread_id and thread_id not in thread_ids:
-            thread_ids.append(thread_id)
-
-    items = []
-
-    for thread_id in thread_ids:
-        for account in ordered_accounts:
-            match = next(
-                (
-                    g for g in configured
-                    if g["thread_id"] == thread_id
-                    and g["account"] == account
-                ),
-                None
-            )
-
-            if match:
-                items.append(match)
-
-    return items
+    except Exception as exc:
+        log(f"Could not save session: {exc}")
 
 
-# -------------------------------------
-# GROUP NAME MONITOR
-# -------------------------------------
-
-def monitor_worker(group_id, stop_event):
-    log(f"Monitor started for configuration {group_id}.")
-
+def delete_session():
     try:
-        while not stop_event.is_set():
+        if SESSION_FILE.exists():
+            SESSION_FILE.unlink()
+    except Exception as exc:
+        log(f"Could not delete saved session: {exc}")
 
-            with state_lock:
-                group = next(
-                    (g for g in groups if g["id"] == group_id),
-                    None
-                )
-                snapshot = dict(group) if group else None
 
-            if not snapshot:
-                break
+def restore_session():
+    global client
 
-            client, operation_lock = get_client(
-                snapshot["account"]
-            )
-
-            if client is None or operation_lock is None:
-                log(
-                    f"{snapshot['account']}: disconnected; "
-                    "monitor paused.",
-                    "WARN"
-                )
-                break
-
-            try:
-                with operation_lock:
-                    thread_info = client.direct_thread(
-                        snapshot["thread_id"]
-                    )
-
-                current = (
-                    getattr(thread_info, "thread_title", None)
-                    or "(no group title)"
-                )
-
-                with state_lock:
-                    live = next(
-                        (g for g in groups if g["id"] == group_id),
-                        None
-                    )
-
-                    if live:
-                        live["current_name"] = current
-                        live["last_checked"] = (
-                            datetime.now().strftime("%H:%M:%S")
-                        )
-
-                if current != snapshot["locked_name"]:
-
-                    log(
-                        f"{snapshot['account']} / "
-                        f"{snapshot['thread_id']}: title changed. "
-                        "Restoring configured name.",
-                        "WARN"
-                    )
-
-                    with operation_lock:
-                        client.direct_thread_update_title(
-                            snapshot["thread_id"],
-                            snapshot["locked_name"]
-                        )
-
-                    with state_lock:
-                        live = next(
-                            (g for g in groups if g["id"] == group_id),
-                            None
-                        )
-
-                        if live:
-                            live["current_name"] = (
-                                snapshot["locked_name"]
-                            )
-
-                    log(
-                        f"Group name restored: "
-                        f"{snapshot['locked_name']}.",
-                        "SUCCESS"
-                    )
-
-                else:
-                    log(
-                        f"{snapshot['account']} / "
-                        f"{snapshot['thread_id']}: name matches."
-                    )
-
-            except Exception as exc:
-                log(
-                    f"Monitor error for "
-                    f"{snapshot['thread_id']}: {exc}",
-                    "ERROR"
-                )
-
-            stop_event.wait(
-                max(5, min(300, int(snapshot["interval"])))
-            )
-
-    finally:
+    if not SESSION_FILE.exists():
         with state_lock:
-            live = next(
-                (g for g in groups if g["id"] == group_id),
-                None
-            )
+            state["session_status"] = "not_saved"
 
-            if live:
-                live["monitor_running"] = False
-
-            monitors.pop(group_id, None)
-
-        log(f"Monitor stopped for configuration {group_id}.")
-
-
-# -------------------------------------
-# EXISTING SINGLE-GROUP REPEAT SENDER
-# -------------------------------------
-
-def sender_worker(
-    group_snapshot,
-    messages,
-    mode,
-    min_delay,
-    max_delay
-):
-    global sender_running, sender_target
-
-    sent = 0
-    account = group_snapshot["account"]
-    thread_id = group_snapshot["thread_id"]
-
-    log(
-        f"Repeat sender started for "
-        f"@{account} / {thread_id}."
-    )
+        log("No saved Instagram session found.")
+        return
 
     try:
-        client, operation_lock = get_client(account)
+        saved_data = json.loads(
+            SESSION_FILE.read_text(encoding="utf-8")
+        )
 
-        if client is None or operation_lock is None:
-            log("Sender stopped: account disconnected.", "ERROR")
+        session_id = str(
+            saved_data.get("sessionid", "")
+        ).strip()
+
+        if not session_id:
+            raise ValueError("Saved session ID is empty.")
+
+        new_client = Client()
+        new_client.login_by_sessionid(session_id)
+
+        username = new_client.username or "Connected"
+
+        with client_lock:
+            client = new_client
+
+        with state_lock:
+            state["account"] = username
+            state["session_status"] = "connected"
+
+        log(f"Saved session restored for @{username}.")
+
+    except Exception as exc:
+        with client_lock:
+            client = None
+
+        with state_lock:
+            state["account"] = None
+            state["session_status"] = "expired"
+
+        log(f"Saved session could not be restored: {exc}")
+        log("Please log in again with a new session ID.")
+
+
+def start_session_restore():
+    global session_restore_started
+
+    with session_restore_lock:
+        if session_restore_started:
             return
 
-        cycle = 0
+        session_restore_started = True
 
-        while not sender_stop.is_set():
+        threading.Thread(
+            target=restore_session,
+            daemon=True
+        ).start()
 
-            cycle += 1
-            queue = list(messages)
 
-            if mode == "random":
-                random.shuffle(queue)
+@app.before_request
+def automatic_session_restore():
+    start_session_restore()
 
-            log(f"@{account}: starting cycle #{cycle}.")
 
-            for index, message in enumerate(queue, start=1):
+# -------------------------------
+# CLIENT
+# -------------------------------
 
-                if sender_stop.is_set():
-                    break
+def get_client():
+    with client_lock:
+        return client
 
-                try:
-                    with operation_lock:
-                        client.direct_send(
-                            message,
-                            thread_ids=[thread_id]
-                        )
 
-                    sent += 1
+# -------------------------------
+# STOP FUNCTIONS
+# -------------------------------
 
-                    log(
-                        f"@{account}: message "
-                        f"{index}/{len(queue)} sent. "
-                        f"Total: {sent}.",
-                        "SUCCESS"
-                    )
+def stop_monitor():
+    global monitor_thread
 
-                except Exception as exc:
-                    log(f"Send failed: {exc}", "ERROR")
-                    sender_stop.set()
-                    break
+    monitor_stop.set()
+    thread = monitor_thread
 
-                delay = random.randint(min_delay, max_delay)
+    if (
+        thread
+        and thread.is_alive()
+        and thread is not threading.current_thread()
+    ):
+        thread.join(timeout=3)
 
-                log(f"Sender waiting {delay} seconds.")
-
-                if sender_stop.wait(delay):
-                    break
-
-        log(
-            f"Sender stopped for @{account}. "
-            f"Total sent: {sent}."
-        )
-
-    finally:
-        with state_lock:
-            sender_running = False
-            sender_target = ""
+    with state_lock:
+        state["monitor_running"] = False
 
 
 def stop_sender():
-    global sender_running
+    global sender_thread
 
     sender_stop.set()
     thread = sender_thread
@@ -414,176 +285,14 @@ def stop_sender():
         thread.join(timeout=3)
 
     with state_lock:
-        sender_running = False
+        state["sender_running"] = False
 
 
-# -------------------------------------
-# AUTOMATIC ACCOUNT/GROUP ROTATION
-# -------------------------------------
+def stop_name_changer():
+    global name_changer_thread
 
-def rotation_worker():
-    global rotation_running
-    global rotation_waiting
-    global rotation_active
-    global rotation_index
-    global rotation_cycle
-    global rotation_batch
-    global rotation_progress
-
-    log("Account/group rotation started.", "SUCCESS")
-
-    try:
-        while not rotation_stop.is_set():
-
-            with rotation_lock:
-                items = list(rotation_items)
-
-            if not items:
-                log("Rotation has no configured combinations.", "WARN")
-                break
-
-            if rotation_index >= len(items):
-                rotation_index = 0
-                rotation_cycle += 1
-
-                log(
-                    f"Starting rotation cycle #{rotation_cycle}.",
-                    "SUCCESS"
-                )
-
-            item = items[rotation_index]
-
-            account = item["account"]
-            thread_id = item["thread_id"]
-
-            client, operation_lock = get_client(account)
-
-            if client is None or operation_lock is None:
-                log(
-                    f"Rotation paused: @{account} is disconnected.",
-                    "ERROR"
-                )
-                break
-
-            messages = list(item.get("messages", []))
-
-            # Prepare up to five messages for user approval.
-            batch = messages[:5]
-
-            if item.get("message_type") == "random":
-                random.shuffle(batch)
-
-            with rotation_lock:
-                rotation_active = {
-                    "group_id": item["id"],
-                    "account": account,
-                    "thread_id": thread_id,
-                    "locked_name": item["locked_name"],
-                    "cycle": rotation_cycle,
-                    "position": rotation_index + 1,
-                    "total": len(items)
-                }
-
-                rotation_batch = batch
-                rotation_waiting = True
-                rotation_progress = "Waiting for batch approval"
-
-            log(
-                f"Selected @{account} / {thread_id}. "
-                f"Prepared {len(batch)} message(s)."
-            )
-
-            # Check the current group title.
-            try:
-                with operation_lock:
-                    thread_info = client.direct_thread(thread_id)
-
-                current_name = (
-                    getattr(thread_info, "thread_title", None)
-                    or "(no group title)"
-                )
-
-                with state_lock:
-                    live = next(
-                        (g for g in groups if g["id"] == item["id"]),
-                        None
-                    )
-
-                    if live:
-                        live["current_name"] = current_name
-                        live["last_checked"] = (
-                            datetime.now().strftime("%H:%M:%S")
-                        )
-
-                if current_name != item["locked_name"]:
-                    log(
-                        f"Name mismatch detected for {thread_id}. "
-                        "The independent monitor can restore it.",
-                        "WARN"
-                    )
-
-            except Exception as exc:
-                log(
-                    f"Rotation title check failed: {exc}",
-                    "ERROR"
-                )
-
-            if not batch:
-                log(
-                    f"No messages configured for @{account} / "
-                    f"{thread_id}. Skipping approval.",
-                    "WARN"
-                )
-                rotation_approval.set()
-
-            # Wait for user approval before advancing.
-            while not rotation_stop.is_set():
-
-                if rotation_approval.wait(timeout=0.5):
-                    rotation_approval.clear()
-                    break
-
-            if rotation_stop.is_set():
-                break
-
-            with rotation_lock:
-                rotation_waiting = False
-                rotation_progress = "Moving to next account/group"
-
-            rotation_index += 1
-
-            log(
-                f"Approved batch preparation for "
-                f"@{account} / {thread_id}. "
-                "Moving to the next combination."
-            )
-
-            if rotation_stop.wait(rotation_switch_delay):
-                break
-
-    except Exception as exc:
-        log(f"Rotation controller error: {exc}", "ERROR")
-
-    finally:
-        with rotation_lock:
-            rotation_running = False
-            rotation_waiting = False
-            rotation_active = {}
-            rotation_batch = []
-            rotation_progress = "Stopped"
-
-        rotation_approval.clear()
-
-        log("Account/group rotation stopped.")
-
-
-def stop_rotation():
-    global rotation_running
-
-    rotation_stop.set()
-    rotation_approval.set()
-
-    thread = rotation_thread
+    name_changer_stop.set()
+    thread = name_changer_thread
 
     if (
         thread
@@ -592,45 +301,233 @@ def stop_rotation():
     ):
         thread.join(timeout=3)
 
-    with rotation_lock:
-        rotation_running = False
-        rotation_waiting = False
-        rotation_active = {}
-        rotation_batch = []
-        rotation_progress = "Stopped"
-
-
-# -------------------------------------
-# STOP ALL MONITORS
-# -------------------------------------
-
-def stop_all_monitors():
     with state_lock:
-        active = list(monitors.items())
-
-    for _, item in active:
-        item["stop"].set()
-
-    for _, item in active:
-        thread = item.get("thread")
-
-        if (
-            thread
-            and thread.is_alive()
-            and thread is not threading.current_thread()
-        ):
-            thread.join(timeout=2)
-
-    with state_lock:
-        for group in groups:
-            group["monitor_running"] = False
-
-        monitors.clear()
+        state["name_changer_running"] = False
 
 
-# -------------------------------------
-# HOME AND HEALTH
-# -------------------------------------
+# -------------------------------
+# GROUP NAME MONITOR
+# -------------------------------
+
+def monitor_worker():
+    log("Group monitor started.")
+
+    try:
+        while not monitor_stop.is_set():
+
+            cl = get_client()
+
+            with state_lock:
+                thread_id = state["thread_id"].strip()
+                locked_name = state["locked_name"]
+
+                interval = max(
+                    5,
+                    min(300, int(state["interval"]))
+                )
+
+            if not cl:
+                log("Monitor stopped: Instagram disconnected.")
+                break
+
+            if not thread_id or not locked_name:
+                log("Configure group ID and locked name.")
+                break
+
+            try:
+                with client_lock:
+                    thread_info = cl.direct_thread(thread_id)
+
+                current = (
+                    getattr(thread_info, "thread_title", None)
+                    or ""
+                )
+
+                with state_lock:
+                    state["current_name"] = current or "—"
+
+                if current and current != locked_name:
+
+                    log(f"Group title changed: {current}")
+
+                    with client_lock:
+                        cl.direct_thread_update_title(
+                            thread_id,
+                            locked_name
+                        )
+
+                    log(f"Restored group title: {locked_name}")
+
+                else:
+                    log(
+                        f"Group title checked: "
+                        f"{current or 'unnamed'}"
+                    )
+
+            except Exception as exc:
+                log(f"Monitor error: {exc}")
+
+            monitor_stop.wait(interval)
+
+    finally:
+        with state_lock:
+            state["monitor_running"] = False
+
+        log("Group monitor stopped.")
+
+
+# -------------------------------
+# CONTINUOUS MESSAGE SENDER
+# -------------------------------
+
+def sender_worker(
+    messages,
+    mode,
+    min_delay,
+    max_delay,
+    thread_id
+):
+    sent = 0
+    cycle = 0
+
+    log(f"Sender started with {len(messages)} messages.")
+
+    try:
+        cl = get_client()
+
+        if not cl:
+            log("Sender stopped: Instagram disconnected.")
+            return
+
+        while not sender_stop.is_set():
+
+            cycle += 1
+            queue = list(messages)
+
+            if mode == "random":
+                random.shuffle(queue)
+
+            log(f"Starting cycle #{cycle}")
+
+            for index, message in enumerate(queue, start=1):
+
+                if sender_stop.is_set():
+                    break
+
+                try:
+                    with client_lock:
+                        cl.direct_send(
+                            message,
+                            thread_ids=[thread_id]
+                        )
+
+                    sent += 1
+
+                    log(
+                        f"Cycle {cycle}: "
+                        f"Message {index}/{len(queue)} "
+                        f"completed. Total: {sent}"
+                    )
+
+                except Exception as exc:
+                    log(f"Send failed: {exc}")
+                    sender_stop.set()
+                    break
+
+                delay = random.randint(
+                    min_delay,
+                    max_delay
+                )
+
+                log(f"Waiting {delay} seconds.")
+
+                if sender_stop.wait(delay):
+                    break
+
+        log(f"Sender finished. Total: {sent}")
+
+    finally:
+        with state_lock:
+            state["sender_running"] = False
+
+
+# -------------------------------
+# MULTIPLE GROUP NAME CHANGER
+# -------------------------------
+
+def name_changer_worker(
+    names,
+    min_delay,
+    max_delay,
+    thread_id
+):
+    changes = 0
+
+    log(
+        f"Name changer started with {len(names)} names."
+    )
+
+    try:
+        cl = get_client()
+
+        if not cl:
+            log("Name changer stopped: Instagram disconnected.")
+            return
+
+        while not name_changer_stop.is_set():
+
+            for index, name in enumerate(names, start=1):
+
+                if name_changer_stop.is_set():
+                    break
+
+                try:
+                    with client_lock:
+                        cl.direct_thread_update_title(
+                            thread_id,
+                            name
+                        )
+
+                    changes += 1
+
+                    with state_lock:
+                        state["current_name"] = name
+
+                    log(
+                        f"Group name changed to: {name} "
+                        f"({index}/{len(names)}). "
+                        f"Total changes: {changes}"
+                    )
+
+                except Exception as exc:
+                    log(f"Name change failed: {exc}")
+                    name_changer_stop.set()
+                    break
+
+                delay = random.randint(
+                    min_delay,
+                    max_delay
+                )
+
+                log(
+                    f"Next name change in {delay} seconds."
+                )
+
+                if name_changer_stop.wait(delay):
+                    break
+
+    finally:
+        with state_lock:
+            state["name_changer_running"] = False
+
+        log(
+            f"Name changer stopped. Total changes: {changes}"
+        )
+
+
+# -------------------------------
+# HOME
+# -------------------------------
 
 @app.route("/")
 def index():
@@ -642,549 +539,574 @@ def health():
     return jsonify({"ok": True})
 
 
-# -------------------------------------
-# MULTIPLE SESSION LOGIN
-# -------------------------------------
+# -------------------------------
+# LOGIN
+# -------------------------------
 
-@app.post("/api/sessions/login")
-def api_sessions_login():
-    global account_order
+@app.post("/api/login")
+def api_login():
+    global client
 
     data = request.get_json(silent=True) or {}
-    session_ids = data.get("session_ids", [])
 
-    if isinstance(session_ids, str):
-        session_ids = [
-            x.strip() for x in session_ids.split(",") if x.strip()
-        ]
+    session_id = str(
+        data.get("sessionid", "")
+    ).strip()
 
-    if not isinstance(session_ids, list):
+    if not session_id:
         return jsonify({
             "ok": False,
-            "error": "Provide comma-separated session IDs."
+            "error": "Enter your session ID."
         }), 400
 
-    session_ids = [
-        str(x).strip() for x in session_ids if str(x).strip()
-    ]
-
-    if not session_ids:
-        return jsonify({
-            "ok": False,
-            "error": "Enter at least one session ID."
-        }), 400
-
-    if len(session_ids) > 10:
-        return jsonify({
-            "ok": False,
-            "error": "A maximum of 10 sessions can be connected."
-        }), 400
-
-    connected = []
-    failed = []
-
-    for index, session_id in enumerate(session_ids, start=1):
-        try:
-            client = Client()
-            client.login_by_sessionid(session_id)
-
-            username = client.username or f"Account {index}"
-
-            with clients_lock:
-                if username not in clients:
-                    account_order.append(username)
-
-                clients[username] = client
-                client_operation_locks.setdefault(
-                    username, threading.RLock()
-                )
-
-            connected.append(username)
-
-            log(f"Connected Instagram account @{username}.")
-
-        except Exception as exc:
-            failed.append(str(exc))
-            log(f"A session could not be connected: {exc}", "ERROR")
-
-    return jsonify({
-        "ok": bool(connected),
-        "connected": connected,
-        "failed": failed
-    }), (200 if connected else 400)
-
-
-@app.post("/api/sessions/logout")
-def api_sessions_logout():
-    global account_order
-
-    stop_rotation()
-    stop_all_monitors()
+    stop_monitor()
     stop_sender()
+    stop_name_changer()
 
-    with clients_lock:
-        count = len(clients)
-        clients.clear()
-        client_operation_locks.clear()
-        account_order.clear()
+    try:
+        new_client = Client()
+        new_client.login_by_sessionid(session_id)
 
-    log(
-        f"Disconnected {count} account(s). "
-        "Session credentials cleared from memory."
-    )
+        username = new_client.username or "Connected"
+
+        with client_lock:
+            client = new_client
+
+        with state_lock:
+            state["account"] = username
+            state["session_status"] = "connected"
+
+        save_session(session_id)
+
+        log(f"Logged in as @{username}")
+
+        return jsonify({
+            "ok": True,
+            "account": username
+        })
+
+    except Exception as exc:
+
+        with client_lock:
+            client = None
+
+        with state_lock:
+            state["account"] = None
+            state["session_status"] = "expired"
+
+        log(f"Login failed: {exc}")
+
+        return jsonify({
+            "ok": False,
+            "error": str(exc)
+        }), 400
+
+
+# -------------------------------
+# LOGOUT
+# -------------------------------
+
+@app.post("/api/logout")
+def api_logout():
+    global client
+
+    stop_monitor()
+    stop_sender()
+    stop_name_changer()
+
+    with client_lock:
+        client = None
+
+    with state_lock:
+        state["account"] = None
+        state["session_status"] = "not_saved"
+
+    delete_session()
+
+    log("Logged out. Saved session deleted.")
 
     return jsonify({"ok": True})
 
 
-# -------------------------------------
-# GROUP CONFIGURATIONS
-# -------------------------------------
+# -------------------------------
+# CONFIG
+# -------------------------------
 
-@app.get("/api/groups")
-def api_groups_get():
+@app.get("/api/config")
+def api_get_config():
+
     with state_lock:
         return jsonify({
             "ok": True,
-            "groups": [safe_group(g) for g in groups]
+            "thread_id": state["thread_id"],
+            "locked_name": state["locked_name"],
+            "interval": state["interval"],
+            "planner": state["planner"],
+            "name_changer": state["name_changer"]
         })
 
 
-@app.post("/api/groups")
-def api_groups_save():
-    global groups
+@app.post("/api/config")
+def api_save_config():
 
     data = request.get_json(silent=True) or {}
-    incoming = data.get("groups", [])
 
-    if not isinstance(incoming, list) or len(incoming) > 100:
+    try:
+        interval = int(
+            data.get("interval", 15)
+        )
+
+        if not 1 <= interval <= 300:
+            raise ValueError(
+                "Interval must be between 1 and 300."
+            )
+
+        with state_lock:
+            state["thread_id"] = str(
+                data.get("thread_id", "")
+            ).strip()
+
+            state["locked_name"] = str(
+                data.get("locked_name", "")
+            ).strip()
+
+            state["interval"] = interval
+
+        save_config()
+        log("Group settings saved.")
+
+        return jsonify({"ok": True})
+
+    except Exception as exc:
         return jsonify({
             "ok": False,
-            "error": "Provide up to 100 group configurations."
+            "error": str(exc)
         }), 400
 
-    validated = []
 
-    with clients_lock:
-        connected = set(clients)
+# -------------------------------
+# MESSAGE PLANNER
+# -------------------------------
 
-    for item in incoming:
-        if not isinstance(item, dict):
-            continue
+@app.post("/api/planner")
+def api_save_planner():
 
-        account = str(item.get("account", "")).strip()
-        thread_id = str(item.get("thread_id", "")).strip()
-        locked_name = str(item.get("locked_name", "")).strip()
+    data = request.get_json(silent=True) or {}
 
-        if not (account and thread_id and locked_name):
-            continue
+    messages = [
+        line.strip()
+        for line in str(
+            data.get("messages", "")
+        ).splitlines()
+        if line.strip()
+    ]
 
-        if account not in connected:
-            return jsonify({
-                "ok": False,
-                "error": (
-                    f"Connect @{account} before assigning groups."
-                )
-            }), 400
-
-        try:
-            interval = int(item.get("interval", 15))
-            min_delay = int(item.get("min_delay", 6))
-            max_delay = int(item.get("max_delay", 7))
-        except (TypeError, ValueError):
-            return jsonify({
-                "ok": False,
-                "error": "Intervals and delays must be whole numbers."
-            }), 400
-
-        if not 5 <= interval <= 300:
-            return jsonify({
-                "ok": False,
-                "error": "Name-check interval must be 5–300 seconds."
-            }), 400
-
-        if not 1 <= min_delay <= max_delay <= 3600:
-            return jsonify({
-                "ok": False,
-                "error": "Delays must be 1–3600 seconds."
-            }), 400
-
-        messages = item.get("messages", [])
-
-        if isinstance(messages, str):
-            messages = [
-                x.strip()
-                for x in messages.replace("\n", ",").split(",")
-                if x.strip()
-            ]
-
-        messages = (
-            [str(x).strip() for x in messages if str(x).strip()]
-            if isinstance(messages, list)
-            else []
-        )
-
-        mode = item.get("message_type", "sequential")
-
-        if mode not in ("sequential", "random"):
-            mode = "sequential"
-
-        old = next(
-            (g for g in groups if g.get("id") == item.get("id")),
-            None
-        )
-
-        validated.append({
-            "id": (
-                (old or {}).get("id")
-                or str(item.get("id") or uuid.uuid4().hex[:10])
-            ),
-            "account": account,
-            "thread_id": thread_id,
-            "locked_name": locked_name,
-            "interval": interval,
-            "messages": messages,
-            "message_type": mode,
-            "min_delay": min_delay,
-            "max_delay": max_delay,
-            "current_name": (old or {}).get("current_name", "—"),
-            "monitor_running": (old or {}).get(
-                "monitor_running", False
-            ),
-            "last_checked": (old or {}).get("last_checked", "—")
-        })
-
-    stop_rotation()
-    stop_all_monitors()
-
-    with state_lock:
-        groups = validated
-
-    save_config()
-
-    log(
-        f"Saved {len(validated)} session/group configuration(s)."
+    mode = data.get(
+        "message_type",
+        "sequential"
     )
 
-    return jsonify({
-        "ok": True,
-        "groups": [safe_group(g) for g in groups]
-    })
+    if mode not in ("random", "sequential"):
+        return jsonify({
+            "ok": False,
+            "error": "Invalid message order."
+        }), 400
+
+    try:
+        min_delay = int(data.get("min_delay", 6))
+        max_delay = int(data.get("max_delay", 7))
+
+        if not 1 <= min_delay <= max_delay <= 3600:
+            raise ValueError(
+                "Delays must be 1–3600 seconds."
+            )
+
+        with state_lock:
+            state["planner"] = {
+                "messages": messages,
+                "message_type": mode,
+                "min_delay": min_delay,
+                "max_delay": max_delay
+            }
+
+        save_config()
+
+        log(f"Planner saved ({len(messages)} messages).")
+
+        return jsonify({
+            "ok": True,
+            "count": len(messages)
+        })
+
+    except Exception as exc:
+        return jsonify({
+            "ok": False,
+            "error": str(exc)
+        }), 400
 
 
-# -------------------------------------
-# EXISTING SINGLE-GROUP SENDER ROUTES
-# -------------------------------------
+# -------------------------------
+# START MESSAGE SENDER
+# -------------------------------
 
 @app.post("/api/send/start")
 def api_send_start():
-    global sender_thread, sender_running, sender_target
+    global sender_thread
 
     data = request.get_json(silent=True) or {}
-    group_id = str(data.get("group_id", "")).strip()
+    supplied = data.get("messages")
+
+    if isinstance(supplied, list):
+        messages = [
+            str(item).strip()
+            for item in supplied
+            if str(item).strip()
+        ]
+    else:
+        with state_lock:
+            messages = list(
+                state["planner"]["messages"]
+            )
 
     with state_lock:
-        group = next(
-            (g for g in groups if g["id"] == group_id),
-            None
-        )
-        snapshot = dict(group) if group else None
+        thread_id = state["thread_id"].strip()
+        planner = dict(state["planner"])
 
-    if not snapshot:
+    if not get_client():
         return jsonify({
             "ok": False,
-            "error": "Select and save one group first."
+            "error": "Log in first."
         }), 400
 
-    messages = snapshot.get("messages", [])
+    if not thread_id:
+        return jsonify({
+            "ok": False,
+            "error": "Save a group thread ID first."
+        }), 400
 
     if not messages:
         return jsonify({
             "ok": False,
-            "error": "Save messages in the selected group first."
+            "error": "There are no messages."
         }), 400
 
-    with clients_lock:
-        connected = snapshot["account"] in clients
-
-    if not connected:
-        return jsonify({
-            "ok": False,
-            "error": "Connect the assigned account first."
-        }), 400
+    mode = planner.get("message_type", "sequential")
+    min_delay = int(planner.get("min_delay", 6))
+    max_delay = int(planner.get("max_delay", 7))
 
     with sender_lock:
+
         if sender_thread and sender_thread.is_alive():
             return jsonify({
                 "ok": False,
-                "error": "A sender is already running."
+                "error": "Sender is already running."
             }), 409
 
         sender_stop.clear()
 
         with state_lock:
-            sender_running = True
-            sender_target = group_id
+            state["sender_running"] = True
 
         sender_thread = threading.Thread(
             target=sender_worker,
             args=(
-                snapshot,
-                list(messages),
-                snapshot.get("message_type", "sequential"),
-                int(snapshot.get("min_delay", 6)),
-                int(snapshot.get("max_delay", 7))
+                messages,
+                mode,
+                min_delay,
+                max_delay,
+                thread_id
             ),
             daemon=True
         )
 
         sender_thread.start()
 
-    return jsonify({"ok": True, "count": len(messages)})
+    return jsonify({
+        "ok": True,
+        "count": len(messages)
+    })
 
+
+# -------------------------------
+# STOP MESSAGE SENDER
+# -------------------------------
 
 @app.post("/api/send/stop")
 def api_send_stop():
+
     stop_sender()
     log("Sender stop requested.")
+
     return jsonify({"ok": True})
 
 
-# -------------------------------------
-# ROTATION START / STOP / APPROVAL
-# -------------------------------------
+# -------------------------------
+# SAVE MULTIPLE GROUP NAMES
+# -------------------------------
 
-@app.post("/api/rotation/start")
-def api_rotation_start():
-    global rotation_thread
-    global rotation_running
-    global rotation_index
-    global rotation_cycle
-    global rotation_items
-    global rotation_switch_delay
-    global rotation_progress
+@app.post("/api/name-changer/config")
+def api_save_name_changer():
 
     data = request.get_json(silent=True) or {}
 
+    names = [
+        line.strip()
+        for line in str(
+            data.get("names", "")
+        ).splitlines()
+        if line.strip()
+    ]
+
     try:
-        switch_delay = int(data.get("switch_delay", 5))
-    except (TypeError, ValueError):
+        min_delay = int(data.get("min_delay", 10))
+        max_delay = int(data.get("max_delay", 20))
+
+        if not 1 <= min_delay <= max_delay <= 3600:
+            raise ValueError(
+                "Delays must be 1–3600 seconds."
+            )
+
+        if not names:
+            raise ValueError(
+                "Enter at least one group name."
+            )
+
+        if len(names) > 50:
+            raise ValueError(
+                "Maximum 50 group names allowed."
+            )
+
+        with state_lock:
+            state["name_changer"] = {
+                "names": names,
+                "min_delay": min_delay,
+                "max_delay": max_delay
+            }
+
+        save_config()
+
+        log(
+            f"Name changer settings saved "
+            f"({len(names)} names)."
+        )
+
+        return jsonify({
+            "ok": True,
+            "count": len(names)
+        })
+
+    except Exception as exc:
         return jsonify({
             "ok": False,
-            "error": "Switch delay must be a whole number."
+            "error": str(exc)
         }), 400
 
-    if not 1 <= switch_delay <= 3600:
+
+# -------------------------------
+# START MULTIPLE NAME CHANGER
+# -------------------------------
+
+@app.post("/api/name-changer/start")
+def api_name_changer_start():
+    global name_changer_thread
+
+    if not get_client():
         return jsonify({
             "ok": False,
-            "error": "Switch delay must be 1–3600 seconds."
+            "error": "Log in first."
         }), 400
 
-    items = get_rotation_items()
+    with state_lock:
+        thread_id = state["thread_id"].strip()
+        settings = dict(state["name_changer"])
+        monitor_running = state["monitor_running"]
 
-    if not items:
+    if not thread_id:
+        return jsonify({
+            "ok": False,
+            "error": "Save a group thread ID first."
+        }), 400
+
+    if monitor_running:
         return jsonify({
             "ok": False,
             "error": (
-                "Save group configurations for each account/thread "
-                "combination first."
+                "Stop the locked-name monitor before "
+                "starting the name changer."
             )
+        }), 409
+
+    names = list(settings.get("names", []))
+
+    if not names:
+        return jsonify({
+            "ok": False,
+            "error": "Save at least one group name first."
         }), 400
 
-    with rotation_lock:
-        if rotation_thread and rotation_thread.is_alive():
+    min_delay = int(settings.get("min_delay", 10))
+    max_delay = int(settings.get("max_delay", 20))
+
+    with name_changer_lock:
+
+        if (
+            name_changer_thread
+            and name_changer_thread.is_alive()
+        ):
             return jsonify({
                 "ok": False,
-                "error": "Rotation is already running."
+                "error": "Name changer is already running."
             }), 409
 
-        rotation_items = items
-        rotation_index = 0
-        rotation_cycle = 1
-        rotation_switch_delay = switch_delay
-        rotation_running = True
-        rotation_waiting = False
-        rotation_progress = "Starting"
+        name_changer_stop.clear()
 
-        rotation_stop.clear()
-        rotation_approval.clear()
+        with state_lock:
+            state["name_changer_running"] = True
 
-        rotation_thread = threading.Thread(
-            target=rotation_worker,
+        name_changer_thread = threading.Thread(
+            target=name_changer_worker,
+            args=(
+                names,
+                min_delay,
+                max_delay,
+                thread_id
+            ),
             daemon=True
         )
-        rotation_thread.start()
 
-    log(
-        f"Rotation started with {len(items)} account/thread "
-        "combination(s)."
-    )
+        name_changer_thread.start()
 
     return jsonify({
         "ok": True,
-        "combinations": len(items)
+        "count": len(names)
     })
 
 
-@app.post("/api/rotation/approve")
-def api_rotation_approve():
-    with rotation_lock:
-        if not rotation_running:
-            return jsonify({
-                "ok": False,
-                "error": "Rotation is not running."
-            }), 400
+# -------------------------------
+# STOP MULTIPLE NAME CHANGER
+# -------------------------------
 
-        if not rotation_waiting:
-            return jsonify({
-                "ok": False,
-                "error": "There is no batch waiting for approval."
-            }), 400
+@app.post("/api/name-changer/stop")
+def api_name_changer_stop():
 
-        account = rotation_active.get("account", "")
-        thread_id = rotation_active.get("thread_id", "")
-
-    log(
-        f"Batch preparation approved for @{account} / {thread_id}."
-    )
-
-    rotation_approval.set()
+    stop_name_changer()
+    log("Name changer stop requested.")
 
     return jsonify({"ok": True})
 
 
-@app.post("/api/rotation/stop")
-def api_rotation_stop():
-    stop_rotation()
-    log("Rotation stop requested.")
-    return jsonify({"ok": True})
+# -------------------------------
+# START GROUP MONITOR
+# -------------------------------
 
+@app.post("/api/start")
+def api_start():
+    global monitor_thread
 
-# -------------------------------------
-# START ALL GROUP MONITORS
-# -------------------------------------
-
-@app.post("/api/monitor/start")
-def api_monitor_start():
-    with state_lock:
-        configured = list(groups)
-
-    if not configured:
+    if not get_client():
         return jsonify({
             "ok": False,
-            "error": "Add and save at least one group first."
+            "error": "Log in first."
         }), 400
-
-    with clients_lock:
-        connected = set(clients)
-
-    missing = sorted({
-        g["account"] for g in configured
-        if g["account"] not in connected
-    })
-
-    if missing:
-        return jsonify({
-            "ok": False,
-            "error": "Reconnect these accounts: " + ", ".join(missing)
-        }), 400
-
-    started = 0
 
     with state_lock:
-        for group in configured:
-            gid = group["id"]
+        if (
+            not state["thread_id"]
+            or not state["locked_name"]
+        ):
+            return jsonify({
+                "ok": False,
+                "error": "Save group settings first."
+            }), 400
 
-            if gid in monitors:
-                continue
+        name_changer_running = state["name_changer_running"]
 
-            stop_event = threading.Event()
-
-            thread = threading.Thread(
-                target=monitor_worker,
-                args=(gid, stop_event),
-                daemon=True
+    if name_changer_running:
+        return jsonify({
+            "ok": False,
+            "error": (
+                "Stop the name changer before starting "
+                "the locked-name monitor."
             )
+        }), 409
 
-            monitors[gid] = {
-                "thread": thread,
-                "stop": stop_event
-            }
+    with monitor_lock:
 
-            group["monitor_running"] = True
-            thread.start()
-            started += 1
+        if monitor_thread and monitor_thread.is_alive():
+            return jsonify({
+                "ok": False,
+                "error": "Monitor already running."
+            }), 409
 
-    log(f"Started {started} independent group monitor(s).")
+        monitor_stop.clear()
 
-    return jsonify({"ok": True, "started": started})
+        with state_lock:
+            state["monitor_running"] = True
 
+        monitor_thread = threading.Thread(
+            target=monitor_worker,
+            daemon=True
+        )
 
-@app.post("/api/monitor/stop")
-def api_monitor_stop():
-    stop_all_monitors()
-    log("All group monitors stopped.")
+        monitor_thread.start()
+
     return jsonify({"ok": True})
 
 
-# -------------------------------------
+# -------------------------------
+# STOP GROUP MONITOR
+# -------------------------------
+
+@app.post("/api/stop")
+def api_stop():
+
+    stop_monitor()
+
+    return jsonify({"ok": True})
+
+
+# -------------------------------
 # LIVE STATE
-# -------------------------------------
+# -------------------------------
 
 @app.get("/api/state")
 def api_state():
-    with clients_lock:
-        accounts = list(account_order)
 
     with state_lock:
-        group_data = [safe_group(g) for g in groups]
-        log_data = list(logs)
-
-    with rotation_lock:
-        rotation_data = {
-            "running": rotation_running,
-            "waiting": rotation_waiting,
-            "active": dict(rotation_active),
-            "batch": list(rotation_batch),
-            "cycle": rotation_cycle,
-            "index": rotation_index,
-            "total": len(rotation_items),
-            "progress": rotation_progress,
-            "switch_delay": rotation_switch_delay
-        }
-
-    return jsonify({
-        "ok": True,
-        "accounts": accounts,
-        "groups": group_data,
-        "monitor_running": bool(monitors),
-        "sender_running": sender_running,
-        "sender_target": sender_target,
-        "rotation": rotation_data,
-        "logs": log_data
-    })
+        return jsonify({
+            "ok": True,
+            "account": state["account"],
+            "current_name": state["current_name"],
+            "monitor_running": state["monitor_running"],
+            "sender_running": state["sender_running"],
+            "name_changer_running": state["name_changer_running"],
+            "session_status": state["session_status"],
+            "logs": list(state["logs"])
+        })
 
 
-# -------------------------------------
+# -------------------------------
 # CLEAR LOGS
-# -------------------------------------
+# -------------------------------
 
 @app.post("/api/logs/clear")
 def api_clear_logs():
+
     with state_lock:
-        logs.clear()
+        state["logs"] = []
 
     return jsonify({"ok": True})
 
 
-# -------------------------------------
-# LOAD CONFIGURATION AND RUN
-# -------------------------------------
+# -------------------------------
+# LOAD CONFIG AND RUN
+# -------------------------------
 
 load_config()
 
 if __name__ == "__main__":
     app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", 10000)),
+        host="127.0.0.1",
+        port=5000,
         debug=False
     )
