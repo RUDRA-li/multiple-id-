@@ -1,24 +1,14 @@
 
 services:
   - type: web
-    name: group-locker
+    name: dracula-bot
     runtime: python
-    plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn app:app
+    plan: free
     healthCheckPath: /health
-
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.11
-
-      - key: CONFIG_FILE
-        value: /var/data/config.json
-
-      - key: PYTHONUNBUFFERED
-        value: "1"
-
-    disk:
-      name: group-locker-data
-      mountPath: /var/data
-      sizeGB: 1
+        value: 3.11.9
+      - key: SECRET_KEY
+        generateValue: true
