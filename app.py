@@ -15,6 +15,7 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
+SESSION_FILE = Path(os.environ.get("SESSION_FILE", "session.json"))
 
 state_lock = threading.RLock()
 client_lock = threading.RLock()
@@ -116,10 +117,10 @@ def refresh_accounts():
         state["account"] = accounts[0] if accounts else None
 
 
-def atomic_save(data):
-    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+def atomic_save_file(file_path, data):
+    file_path.parent.mkdir(parents=True, exist_ok=True)
 
-    temp_file = DATA_FILE.with_suffix(".tmp")
+    temp_file = file_path.with_suffix(file_path.suffix + ".tmp")
 
     temp_file.write_text(
         json.dumps(data, indent=2),
@@ -131,12 +132,24 @@ def atomic_save(data):
     except OSError:
         pass
 
-    temp_file.replace(DATA_FILE)
+    temp_file.replace(file_path)
 
     try:
-        os.chmod(DATA_FILE, 0o600)
+        os.chmod(file_path, 0o600)
     except OSError:
         pass
+
+
+def atomic_save(data):
+    atomic_save_file(DATA_FILE, data)
+
+
+def save_sessions():
+    with client_lock:
+        session_ids = list(saved_session_ids)
+
+    atomic_save_file(SESSION_FILE, {"session_ids": session_ids})
+    log(f"Saved {len(session_ids)} session ID(s) to {SESSION_FILE.name}.")
 
 
 def save_config():
@@ -148,12 +161,6 @@ def save_config():
             "interval": state["interval"],
             "planner": state["planner"]
         }
-
-    # Save session IDs separately from ordinary settings.
-    with client_lock:
-        session_ids = list(saved_session_ids)
-
-    data["session_ids"] = session_ids
 
     try:
         atomic_save(data)
@@ -192,16 +199,47 @@ def load_config():
                 data.get("planner", {})
             )
 
-        with client_lock:
-            saved_session_ids.clear()
-            saved_session_ids.extend(
-                parse_list(data.get("session_ids", []))
-            )
-
         log("Saved configuration loaded.")
 
     except Exception as exc:
         logging.exception("Config load failed: %s", exc)
+
+
+def load_sessions():
+    """Load saved session IDs from session.json.
+
+    Migrate session IDs from older config.json files once, if needed.
+    """
+    session_ids = []
+
+    if SESSION_FILE.exists():
+        try:
+            data = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                session_ids = parse_list(data)
+            elif isinstance(data, dict):
+                session_ids = parse_list(data.get("session_ids", []))
+        except Exception as exc:
+            logging.exception("Session file load failed: %s", exc)
+
+    elif DATA_FILE.exists():
+        # Backward compatibility with the previous version that stored
+        # session IDs inside config.json.
+        try:
+            old_data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+            session_ids = parse_list(old_data.get("session_ids", []))
+            if session_ids:
+                atomic_save_file(SESSION_FILE, {"session_ids": session_ids})
+                log("Migrated saved sessions from config.json to session.json.")
+        except Exception as exc:
+            logging.exception("Legacy session migration failed: %s", exc)
+
+    with client_lock:
+        saved_session_ids.clear()
+        saved_session_ids.extend(session_ids)
+
+    if session_ids:
+        log(f"Loaded {len(session_ids)} saved session ID(s) from {SESSION_FILE.name}.")
 
 
 # =====================================
@@ -254,12 +292,14 @@ def login_sessions(session_ids):
     global client
 
     connected = []
+    successful_sessions = []
     errors = []
 
     for index, session_id in enumerate(session_ids, start=1):
         try:
             cl = connect_session(session_id)
             connected.append(cl)
+            successful_sessions.append(session_id)
 
             log(
                 f"Session {index} connected: "
@@ -282,14 +322,12 @@ def login_sessions(session_ids):
         clients.extend(connected)
         client = clients[0]
 
-        # Keep successfully connected session IDs only.
+        # Keep only session IDs that successfully connected.
         saved_session_ids.clear()
-
-        for session_id, cl in zip(session_ids, connected):
-            saved_session_ids.append(session_id)
+        saved_session_ids.extend(successful_sessions)
 
     refresh_accounts()
-    save_config()
+    save_sessions()
 
     return True, errors
 
@@ -996,6 +1034,7 @@ def api_clear_logs():
 # =====================================
 
 load_config()
+load_sessions()
 
 if saved_session_ids:
     threading.Thread(
