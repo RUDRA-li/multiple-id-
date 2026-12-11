@@ -1,38 +1,34 @@
 
-# Group Locker
+# DRACULA BOT
 
-Group Locker is a Flask-based Instagram group management dashboard.
-
-It provides a web interface for managing saved Instagram sessions, configuring group details, monitoring group names, and preparing manually confirmed message batches.
+Instagram group management dashboard built with Flask.
 
 ## Features
 
-- Multiple Instagram session management.
-- Add and remove saved accounts.
-- Configure multiple Instagram groups.
-- Assign an Instagram account to each group.
-- Configure a locked group name.
-- Set minimum and maximum name-check intervals.
-- Prepare and preview group messages.
-- Sequential or random message ordering.
-- Configure message delays.
-- Manually confirm message batches before sending.
-- Live dashboard status and activity logs.
-- Responsive dark-themed dashboard.
+- Connect multiple Instagram sessions.
+- Configure multiple session/group combinations.
+- Monitor each configured group independently.
+- Restore a group title when it differs from its configured locked name.
+- Configure a separate thread ID and locked name for each group.
+- Set independent group-name monitoring intervals.
+- Prepare multiple messages separated by commas or new lines.
+- Preview messages in sequential or random order.
+- Configure minimum and maximum message delays.
+- Start and stop the repeat sender for one selected group.
+- View live application logs.
+- Neon-style dashboard interface.
 
 ## Project Structure
 
 ```text
-group-locker/
-│
+dracula-bot/
 ├── app.py
 ├── requirements.txt
 ├── render.yaml
 ├── README.md
-│
+├── config.json
 ├── templates/
 │   └── index.html
-│
 └── static/
     ├── app.js
     └── style.css
@@ -40,43 +36,21 @@ group-locker/
 
 ## Requirements
 
-- Python 3.11 or newer.
-- pip.
-- An Instagram account you are authorized to manage.
-- A valid Instagram session ID.
+- Python 3.10 or newer
+- Instagram account sessions that you are authorized to use
+- Internet connection
 
 ## Installation
 
-### 1. Clone the repository
+Clone or download the project.
 
-```bash
-git clone YOUR_REPOSITORY_URL
-cd group-locker
-```
-
-### 2. Create a virtual environment
-
-Windows:
-
-```bash
-python -m venv venv
-venv\Scripts\activate
-```
-
-Linux/macOS:
-
-```bash
-python3 -m venv venv
-source venv/bin/activate
-```
-
-### 3. Install dependencies
+Install dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 4. Start the application
+Start the application:
 
 ```bash
 python app.py
@@ -85,130 +59,109 @@ python app.py
 Open:
 
 ```text
-http://127.0.0.1:5000
+http://127.0.0.1:10000
 ```
 
-## Dashboard Setup
+## Instagram Sessions
 
-### Instagram Sessions
+1. Open the dashboard.
+2. Enter your session IDs.
+3. Separate multiple session IDs with commas.
+4. Click CONNECT SESSIONS.
+5. Check the connected accounts list.
 
-1. Open Group Locker.
-2. Enter an account name.
-3. Enter the session ID.
-4. Select Add & Connect Account.
-5. Repeat for additional accounts.
+Session credentials are held in application memory and are not saved in config.json.
 
-Keep session IDs private. Never publish them in your repository.
+## Group Configuration
 
-### Group Configuration
+For each group, configure:
 
-1. Select an Instagram account.
-2. Enter the group's Thread ID.
-3. Enter the desired locked group name.
-4. Set the minimum and maximum name-check intervals.
-5. Save the group configuration.
+- Instagram account
+- Group thread ID
+- Locked group name
+- Group-name monitoring interval
 
-Repeat for other groups.
+Click SAVE ALL GROUPS.
 
-### Message Planner
+Each session/group configuration has its own independent name monitor.
 
-1. Select a group.
-2. Enter one message per line.
-3. Choose sequential or random ordering.
-4. Set the minimum and maximum delays.
-5. Save the planner.
-6. Review the preview before sending.
+## Message Planner
 
-Message batches require manual confirmation and are limited to five messages.
+Select a saved session/group configuration.
+
+Enter messages separated by commas:
+
+```text
+Hello everyone!, How are you all?, Good morning!, Have a great day!
+```
+
+Or enter one message per line:
+
+```text
+Hello everyone!
+How are you all?
+Good morning!
+Have a great day!
+```
+
+Choose the message order and configure the minimum and maximum delay.
+
+Click SAVE TO GROUP to save the message plan.
+
+## Sender Controls
+
+The repeat sender operates on one selected session/group at a time.
+
+- START SENDER starts the selected group's saved message plan.
+- STOP SENDER requests the sender to stop.
+
+The sender repeats its message list until stopped or an error occurs. It does not automatically rotate sending across multiple accounts.
+
+Use messaging features responsibly and comply with Instagram's rules and rate limits.
+
+## Group Name Monitoring
+
+Click START ALL MONITORS to start the independent monitors for saved group configurations.
+
+When a group title differs from its locked name, the monitor attempts to restore the configured name.
+
+Click STOP ALL MONITORS to stop all active monitors.
+
+## Configuration Storage
+
+Group settings and message plans are stored in:
+
+```text
+config.json
+```
+
+Session IDs are not written to this file.
+
+Back up config.json if you want to preserve your group configurations.
 
 ## Render Deployment
 
-### 1. Push the project to GitHub
+1. Push the project to a GitHub repository.
+2. Create a new Web Service on Render.
+3. Connect the repository.
+4. Render reads render.yaml.
+5. Deploy the application.
 
-Make sure all required project files are included.
-
-### 2. Create a Render Web Service
-
-1. Sign in to Render.
-2. Select New Web Service.
-3. Connect your GitHub repository.
-4. Select the repository containing Group Locker.
-5. Configure the service using `render.yaml`.
-
-### 3. Deployment Commands
-
-Build command:
-
-```bash
-pip install -r requirements.txt
-```
-
-Start command:
+The configured start command is:
 
 ```bash
 gunicorn app:app
 ```
 
-Health check:
-
-```text
-/health
-```
-
-### 4. Persistent Storage
-
-The provided Render configuration uses:
-
-```text
-/var/data/config.json
-```
-
-A persistent disk is required to preserve configuration data across deployments. Persistent disks require an eligible paid Render service plan.
-
-## Environment Variables
-
-| Variable | Description |
-|---|---|
-| `PYTHON_VERSION` | Python runtime version |
-| `CONFIG_FILE` | Configuration file location |
-| `PYTHONUNBUFFERED` | Enables immediate log output |
-
-## Security
-
-- Never share Instagram session IDs.
-- Do not commit `config.json` to a public repository.
-- Use private GitHub repositories when appropriate.
-- Protect access to the dashboard.
-- Use secure storage for persistent session information.
-- Disconnect accounts locally when they are no longer needed.
-
 ## Important Notes
 
-- Instagram may invalidate session IDs.
-- Account login can require additional verification.
-- Instagram may impose rate limits or temporary restrictions.
-- Use the application only with accounts and groups you are authorized to manage.
-- Avoid excessive or unsolicited messages.
-- Check the application logs when troubleshooting.
+- Keep session IDs private.
+- Use accounts you own or are authorized to manage.
+- Monitor and sender processes run in the application process.
+- Restarting the application stops running background processes.
+- The free hosting tier may sleep when inactive.
+- Persistent storage is needed if configuration files must survive deployments or instance replacement.
 
-## Troubleshooting
+## Project Name
 
-### Login Failed
-
-Check that the session ID is valid and has not expired. Complete any required Instagram security verification.
-
-### Configuration Not Saving
-
-Check the `CONFIG_FILE` environment variable and ensure the application has write access to its parent directory.
-
-### Application Not Starting
-
-Check that dependencies are installed and that the Render start command points to the correct Flask application object.
-
-### Dashboard Not Loading
-
-Check the browser console and Render logs. Confirm that `templates/index.html`, `static/app.js`, and `static/style.css` are present.
-
-## License
-
-Use and modify this project responsibly.
+DRACULA BOT
