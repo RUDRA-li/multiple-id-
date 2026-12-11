@@ -518,78 +518,83 @@ def sender_worker(
     )
 
     try:
-        cl = get_client()
-
-        if not cl:
-            log("Sender stopped: No connected session.")
-            return
-
         while not sender_stop.is_set():
+            session_clients = get_clients()
+
+            if not session_clients:
+                log("Sender stopped: No connected sessions.")
+                break
 
             cycle += 1
-
-            queue = list(messages)
-
-            if mode == "random":
-                random.shuffle(queue)
-
             log(f"Starting message cycle #{cycle}")
 
-            # Process groups in the supplied order.
+            # Group-first rotation:
+            # Group 1 -> Session 1 -> Session 2 -> Group 2 -> ...
             for group_index, thread_id in enumerate(
                 thread_ids, start=1
             ):
-
                 if sender_stop.is_set():
                     break
 
                 log(
-                    f"Sending to group "
-                    f"{group_index}/{len(thread_ids)}: "
-                    f"{thread_id}"
+                    f"Switching to Group "
+                    f"{group_index}/{len(thread_ids)}: {thread_id}"
                 )
 
-                for message_index, message in enumerate(
-                    queue, start=1
+                for session_index, cl in enumerate(
+                    session_clients, start=1
                 ):
-
                     if sender_stop.is_set():
                         break
 
-                    try:
-                        with client_lock:
-                            cl.direct_send(
-                                message,
-                                thread_ids=[thread_id]
-                            )
-
-                        sent += 1
-
-                        log(
-                            f"Group {group_index}: "
-                            f"Message {message_index}/"
-                            f"{len(queue)} sent. "
-                            f"Total: {sent}"
-                        )
-
-                    except Exception as exc:
-                        log(
-                            f"Send failed for group "
-                            f"{thread_id}: {exc}"
-                        )
-
-                        sender_stop.set()
-                        break
-
-                    delay = random.randint(
-                        min_delay,
-                        max_delay
+                    username = cl.username or f"Session {session_index}"
+                    log(
+                        f"Using Session {session_index}/"
+                        f"{len(session_clients)} (@{username}) "
+                        f"for Group {group_index}."
                     )
 
-                    log(f"Waiting {delay} seconds.")
+                    queue = list(messages)
+                    if mode == "random":
+                        random.shuffle(queue)
 
-                    if sender_stop.wait(delay):
-                        break
+                    for message_index, message in enumerate(
+                        queue, start=1
+                    ):
+                        if sender_stop.is_set():
+                            break
+
+                        try:
+                            with client_lock:
+                                cl.direct_send(
+                                    message,
+                                    thread_ids=[thread_id]
+                                )
+
+                            sent += 1
+                            log(
+                                f"Group {group_index} | "
+                                f"Session {session_index} | "
+                                f"Message {message_index}/{len(queue)} sent. "
+                                f"Total: {sent}"
+                            )
+
+                        except Exception as exc:
+                            log(
+                                f"Send failed | Group {thread_id} | "
+                                f"Session {session_index}: {exc}"
+                            )
+                            # Keep processing with the next message/session.
+                            continue
+
+                        delay = random.randint(
+                            min_delay,
+                            max_delay
+                        )
+                        log(f"Waiting {delay} seconds.")
+
+                        if sender_stop.wait(delay):
+                            break
 
             if sender_stop.is_set():
                 break
