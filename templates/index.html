@@ -29,21 +29,16 @@
 
         <div class="panel">
 
-            <label for="sessionId">INSTAGRAM SESSION IDs</label>
+            <label for="sessionId">SESSION ID</label>
 
-            <textarea
+            <input
+                type="password"
                 id="sessionId"
-                rows="4"
-                placeholder="Enter Session IDs&#10;Session 1&#10;Session 2&#10;Session 3"
+                placeholder="Enter Instagram Session ID"
                 autocomplete="off"
-                spellcheck="false"
-            ></textarea>
+            >
 
-            <small>
-                Enter multiple session IDs separated by commas or new lines.
-                Sessions are saved by the backend after successful login.
-                Never share your session tokens.
-            </small>
+            <small>Never share your session token.</small>
 
             <div class="button-row">
 
@@ -73,47 +68,36 @@
         <div class="panel">
 
             <div class="info-box">
-                <strong>Group Name Monitor</strong>
-                <p>
-                    Monitor multiple groups and compare their names
-                    with your configured locked group name.
-                </p>
-                <p>
-                    Groups are checked one by one. All connected
-                    sessions are checked for each group.
-                </p>
+                <strong>Locked Group Name Rotation</strong>
+                <p>Enter multiple group names in one line, separated by commas. The same global minimum and maximum delay applies to every name.</p>
             </div>
 
-            <label for="threadId">GROUP THREAD IDs</label>
+            <label for="threadId">GROUP THREAD ID</label>
 
-            <textarea
+            <input
+                type="text"
                 id="threadId"
-                rows="4"
-                placeholder="Enter Group Thread IDs&#10;503820158&#10;983259085"
-                spellcheck="false"
-            ></textarea>
+                placeholder="Enter Group Thread ID"
+            >
 
-            <small>
-                Enter multiple Thread IDs separated by commas or new lines.
-            </small>
-
-            <label for="lockedName">LOCKED GROUP NAME</label>
+            <label for="lockedName">GROUP NAMES (COMMA-SEPARATED)</label>
 
             <input
                 type="text"
                 id="lockedName"
-                placeholder="Enter Locked Group Name"
+                placeholder="🔥 Fire Talk, 🔮 Astrologer, Astro World"
             >
 
-            <label for="interval">NAME CHECK INTERVAL (SECONDS)</label>
-
-            <input
-                type="number"
-                id="interval"
-                min="1"
-                max="300"
-                value="15"
-            >
+            <div class="two-column">
+                <div>
+                    <label for="nameMinDelay">GLOBAL MIN DELAY (SECONDS)</label>
+                    <input type="number" id="nameMinDelay" min="1" max="3600" value="10">
+                </div>
+                <div>
+                    <label for="nameMaxDelay">GLOBAL MAX DELAY (SECONDS)</label>
+                    <input type="number" id="nameMaxDelay" min="1" max="3600" value="20">
+                </div>
+            </div>
 
             <label>CURRENT GROUP NAME</label>
 
@@ -132,17 +116,18 @@
     </section>
 
 
-    <!-- 03 MESSAGE PLANNER -->
+
+    <!-- 04 MESSAGE PLANNER -->
     <section class="section">
 
-        <h2><span>03</span> MESSAGE PLANNER</h2>
+        <h2><span>04</span> MESSAGE PLANNER</h2>
 
         <div class="panel">
 
             <div class="info-box">
                 <strong>Message Planner</strong>
                 <p>
-                    Prepare messages for your configured groups.
+                    Prepare messages for your selected group.
                     Preview, save and copy messages before sending.
                 </p>
             </div>
@@ -228,7 +213,7 @@
     <!-- 04 MESSAGE SENDER -->
     <section class="section">
 
-        <h2><span>04</span> MESSAGE SENDER</h2>
+        <h2><span>05</span> MESSAGE SENDER</h2>
 
         <div class="panel">
 
@@ -237,7 +222,7 @@
 
                 <p>
                     Review your messages before sending them
-                    to your configured Instagram groups.
+                    to the configured Instagram group.
                 </p>
 
                 <p>
@@ -278,7 +263,7 @@
     <!-- 05 STATUS -->
     <section class="section">
 
-        <h2><span>05</span> STATUS</h2>
+        <h2><span>06</span> STATUS</h2>
 
         <div class="status-grid">
 
@@ -289,7 +274,7 @@
 
             <div class="status-card">
                 <strong id="accountStatus">Not connected</strong>
-                <small>Instagram Account(s)</small>
+                <small>Instagram Account</small>
             </div>
 
         </div>
@@ -300,7 +285,7 @@
     <!-- 06 LIVE LOGS -->
     <section class="section">
 
-        <h2><span>06</span> LIVE LOGS</h2>
+        <h2><span>07</span> LIVE LOGS</h2>
 
         <div class="panel log-panel">
 
@@ -322,7 +307,7 @@
     <!-- 07 CONTROLS -->
     <section class="section">
 
-        <h2><span>07</span> CONTROLS</h2>
+        <h2><span>08</span> CONTROLS</h2>
 
         <div class="panel">
 
@@ -358,7 +343,7 @@
 
 
 <!-- JAVASCRIPT -->
-<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js') + '?v=4' }}"></script>
 
 </body>
 </html>
