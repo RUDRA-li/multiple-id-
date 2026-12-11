@@ -1,293 +1,727 @@
 
 "use strict";
 
-// -------------------------------------
-// DRACULA BOT ACCOUNT/GROUP ROTATION UI
-// -------------------------------------
+// ==========================================
+// API HELPER
+// ==========================================
 
-let rotationState = null;
+const $ = (id) => document.getElementById(id);
 
-function createRotationPanel() {
-  if ($("rotationPanel")) return;
+async function api(url, data = undefined) {
+    const options = {
+        method: data === undefined ? "GET" : "POST",
+        headers: {
+            "Content-Type": "application/json"
+        }
+    };
 
-  const panel = make("section", {
-    id: "rotationPanel",
-    class: "group-card"
-  });
+    if (data !== undefined) {
+        options.body = JSON.stringify(data);
+    }
 
-  panel.append(
-    make("h2", {}, "AUTOMATIC ACCOUNT & GROUP ROTATION")
-  );
+    const response = await fetch(url, options);
+    let result;
 
-  panel.append(
-    make(
-      "p",
-      { class: "group-meta" },
-      "Automatically select accounts and thread IDs in configured order."
-    )
-  );
+    try {
+        result = await response.json();
+    } catch {
+        throw new Error("Server returned an invalid response.");
+    }
 
-  panel.append(
-    make("label", {}, "ACCOUNT/GROUP SWITCH DELAY (SECONDS)")
-  );
+    if (!response.ok || result.ok === false) {
+        throw new Error(result.error || "Request failed.");
+    }
 
-  const delay = make("input", {
-    id: "rotationDelay",
-    type: "number",
-    min: "1",
-    max: "3600"
-  });
-
-  delay.value = "5";
-  panel.append(delay);
-
-  const buttons = make("div", {
-    class: "button-row"
-  });
-
-  const start = make(
-    "button",
-    {
-      id: "rotationStartBtn",
-      class: "btn primary",
-      type: "button"
-    },
-    "START ROTATION"
-  );
-
-  const stop = make(
-    "button",
-    {
-      id: "rotationStopBtn",
-      class: "btn danger",
-      type: "button"
-    },
-    "STOP ROTATION"
-  );
-
-  const approve = make(
-    "button",
-    {
-      id: "rotationApproveBtn",
-      class: "btn success",
-      type: "button"
-    },
-    "APPROVE & NEXT"
-  );
-
-  buttons.append(start, stop, approve);
-  panel.append(buttons);
-
-  const statusBox = make("div", {
-    id: "rotationStatus",
-    class: "group-meta"
-  }, "Rotation idle.");
-
-  panel.append(statusBox);
-
-  const progress = make("div", {
-    id: "rotationProgress",
-    class: "group-meta"
-  }, "No active rotation.");
-
-  panel.append(progress);
-
-  const batchTitle = make(
-    "h3",
-    {},
-    "PREPARED MESSAGE BATCH"
-  );
-
-  panel.append(batchTitle);
-
-  const batch = make("pre", {
-    id: "rotationBatch",
-    class: "message-preview"
-  }, "No batch prepared.");
-
-  panel.append(batch);
-
-  const workflow = $("workflowPreview");
-
-  if (workflow && workflow.parentElement) {
-    workflow.parentElement.insertBefore(
-      panel,
-      workflow
-    );
-  } else {
-    $("groupRows").after(panel);
-  }
-
-  start.addEventListener("click", startRotation);
-  stop.addEventListener("click", stopRotation);
-  approve.addEventListener("click", approveRotation);
+    return result;
 }
 
-async function startRotation() {
-  const delay = Number($("rotationDelay").value);
 
-  if (
-    !Number.isInteger(delay) ||
-    delay < 1 ||
-    delay > 3600
-  ) {
-    status(
-      "rotationStatus",
-      "Switch delay must be between 1 and 3600 seconds."
+// ==========================================
+// STATUS HELPER
+// ==========================================
+
+function setStatus(id, message) {
+    const element = $(id);
+
+    if (element) {
+        element.textContent = message;
+    }
+}
+
+
+// ==========================================
+// MESSAGE HELPERS
+// ==========================================
+
+function getMessages() {
+    return $("messages").value
+        .split(/\r?\n/)
+        .map(message => message.trim())
+        .filter(message => message.length > 0);
+}
+
+function showPreview(messages) {
+    const preview = $("messagePreview");
+
+    if (!messages.length) {
+        preview.textContent = "Enter messages to preview.";
+        return;
+    }
+
+    preview.textContent = messages
+        .map((message, index) => `${index + 1}. ${message}`)
+        .join("\n");
+}
+
+function updateBatchPreview() {
+    const messages = getMessages().slice(0, 5);
+    const preview = $("sendBatchPreview");
+
+    if (!messages.length) {
+        preview.textContent =
+            "Enter messages in the planner to prepare a batch.";
+        return;
+    }
+
+    preview.textContent = messages
+        .map((message, index) => `${index + 1}. ${message}`)
+        .join("\n");
+}
+
+
+// ==========================================
+// INSTAGRAM LOGIN
+// ==========================================
+
+async function login() {
+    const sessionid = $("sessionId").value.trim();
+
+    if (!sessionid) {
+        setStatus("loginStatus", "Enter your session ID first.");
+        return;
+    }
+
+    const button = $("loginBtn");
+    button.disabled = true;
+
+    setStatus("loginStatus", "Connecting to Instagram...");
+
+    try {
+        const result = await api("/api/login", {
+            sessionid: sessionid
+        });
+
+        setStatus(
+            "loginStatus",
+            `Connected successfully as @${result.account}`
+        );
+
+        $("sessionId").value = "";
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("loginStatus", `Login failed: ${error.message}`);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function logout() {
+    const confirmed = window.confirm(
+        "Are you sure you want to log out?"
     );
-    return;
-  }
 
-  if (!(await saveGroups())) return;
+    if (!confirmed) return;
 
-  try {
-    const result = await api("/api/rotation/start", {
-      switch_delay: delay
+    try {
+        await api("/api/logout", {});
+
+        setStatus("loginStatus", "Logged out successfully.");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("loginStatus", error.message);
+    }
+}
+
+
+// ==========================================
+// GROUP CONFIGURATION
+// ==========================================
+
+async function saveConfig() {
+    const threadId = $("threadId").value.trim();
+    const lockedName = $("lockedName").value.trim();
+    const interval = Number($("interval").value);
+
+    if (!threadId) {
+        setStatus("loginStatus", "Enter a group Thread ID.");
+        return false;
+    }
+
+    if (!lockedName) {
+        setStatus("loginStatus", "Enter a locked group name.");
+        return false;
+    }
+
+    if (!Number.isInteger(interval) || interval < 1 || interval > 300) {
+        setStatus(
+            "loginStatus",
+            "Interval must be between 1 and 300 seconds."
+        );
+        return false;
+    }
+
+    try {
+        await api("/api/config", {
+            thread_id: threadId,
+            locked_name: lockedName,
+            interval: interval
+        });
+
+        setStatus("loginStatus", "Group settings saved.");
+
+        return true;
+
+    } catch (error) {
+        setStatus("loginStatus", error.message);
+        return false;
+    }
+}
+
+
+// ==========================================
+// MULTIPLE GROUP NAME CHANGER
+// ==========================================
+
+function getGroupNames() {
+    const field = $("nameChangerNames");
+
+    if (!field) return [];
+
+    return field.value
+        .split(/\r?\n/)
+        .map(name => name.trim())
+        .filter(Boolean);
+}
+
+function getNameChangerSettings() {
+    return {
+        names: getGroupNames(),
+        min_delay: Number($("nameMinDelay").value),
+        max_delay: Number($("nameMaxDelay").value)
+    };
+}
+
+function validateNameChanger(settings) {
+    if (!settings.names.length) {
+        setStatus(
+            "nameChangerStatus",
+            "Enter at least one group name (one per line)."
+        );
+        return false;
+    }
+
+    if (settings.names.length > 100) {
+        setStatus(
+            "nameChangerStatus",
+            "Maximum 100 group names are allowed."
+        );
+        return false;
+    }
+
+    if (
+        !Number.isInteger(settings.min_delay) ||
+        !Number.isInteger(settings.max_delay) ||
+        settings.min_delay < 1 ||
+        settings.max_delay > 3600 ||
+        settings.min_delay > settings.max_delay
+    ) {
+        setStatus(
+            "nameChangerStatus",
+            "Delay must be 1–3600 seconds, and minimum cannot exceed maximum."
+        );
+        return false;
+    }
+
+    return true;
+}
+
+async function saveNameChangerConfig() {
+    const settings = getNameChangerSettings();
+
+    if (!validateNameChanger(settings)) return false;
+
+    try {
+        const result = await api(
+            "/api/name-changer/config",
+            settings
+        );
+
+        setStatus(
+            "nameChangerStatus",
+            `${result.count ?? settings.names.length} group name(s) saved.`
+        );
+
+        return true;
+
+    } catch (error) {
+        setStatus(
+            "nameChangerStatus",
+            `Save failed: ${error.message}`
+        );
+
+        return false;
+    }
+}
+
+async function startNameChanger() {
+    if (!await saveNameChangerConfig()) return;
+
+    try {
+        await api("/api/name-changer/start", {});
+
+        setStatus("nameChangerStatus", "Name Changer started.");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "nameChangerStatus",
+            `Start failed: ${error.message}`
+        );
+    }
+}
+
+async function stopNameChanger() {
+    try {
+        await api("/api/name-changer/stop", {});
+
+        setStatus("nameChangerStatus", "Stop requested.");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus(
+            "nameChangerStatus",
+            `Stop failed: ${error.message}`
+        );
+    }
+}
+
+
+// ==========================================
+// MESSAGE PLANNER
+// ==========================================
+
+async function savePlanner() {
+    const messages = getMessages();
+
+    const mode = $("messageType").value;
+    const minDelay = Number($("minDelay").value);
+    const maxDelay = Number($("maxDelay").value);
+
+    if (!messages.length) {
+        setStatus("plannerStatus", "Enter at least one message.");
+        return false;
+    }
+
+    if (!["random", "sequential"].includes(mode)) {
+        setStatus("plannerStatus", "Invalid message type.");
+        return false;
+    }
+
+    if (
+        !Number.isInteger(minDelay) ||
+        !Number.isInteger(maxDelay) ||
+        minDelay < 1 ||
+        maxDelay > 3600 ||
+        minDelay > maxDelay
+    ) {
+        setStatus(
+            "plannerStatus",
+            "Check your delay values. Minimum must be less than or equal to maximum."
+        );
+
+        return false;
+    }
+
+    try {
+        const result = await api("/api/planner", {
+            messages: messages,
+            message_type: mode,
+            min_delay: minDelay,
+            max_delay: maxDelay
+        });
+
+        setStatus(
+            "plannerStatus",
+            `${result.count} message(s) saved successfully.`
+        );
+
+        updateBatchPreview();
+
+        return true;
+
+    } catch (error) {
+        setStatus("plannerStatus", error.message);
+        return false;
+    }
+}
+
+function previewMessages() {
+    let messages = getMessages();
+
+    if (!messages.length) {
+        showPreview([]);
+        return;
+    }
+
+    if ($("messageType").value === "random") {
+        messages = [...messages];
+
+        for (let i = messages.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+
+            [messages[i], messages[j]] =
+                [messages[j], messages[i]];
+        }
+    }
+
+    showPreview(messages);
+}
+
+async function copyMessages() {
+    const messages = getMessages();
+
+    if (!messages.length) {
+        setStatus("plannerStatus", "No messages to copy.");
+        return;
+    }
+
+    try {
+        await navigator.clipboard.writeText(messages.join("\n"));
+
+        setStatus(
+            "plannerStatus",
+            "Messages copied to clipboard."
+        );
+
+    } catch {
+        setStatus(
+            "plannerStatus",
+            "Clipboard access failed. Check browser permissions."
+        );
+    }
+}
+
+
+// ==========================================
+// GROUP MONITOR CONTROLS
+// ==========================================
+
+async function startMonitor() {
+    const saved = await saveConfig();
+
+    if (!saved) return;
+
+    try {
+        await api("/api/start", {});
+
+        setStatus("monitorStatus", "ON");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("monitorStatus", error.message);
+    }
+}
+
+async function stopMonitor() {
+    try {
+        await api("/api/stop", {});
+
+        setStatus("monitorStatus", "OFF");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("monitorStatus", error.message);
+    }
+}
+
+
+// ==========================================
+// MESSAGE SENDER
+// ==========================================
+
+async function sendBatch() {
+    const messages = getMessages().slice(0, 5);
+
+    if (!messages.length) {
+        setStatus("senderStatus", "Enter messages first.");
+        return;
+    }
+
+    const confirmed = window.confirm(
+        "SEND CONFIRMATION\n\n" +
+        `You are about to send ${messages.length} message(s).\n\n` +
+        messages
+            .map((message, index) => `${index + 1}. ${message}`)
+            .join("\n\n") +
+        "\n\nContinue?"
+    );
+
+    if (!confirmed) {
+        setStatus("senderStatus", "Sending cancelled.");
+        return;
+    }
+
+    const saved = await savePlanner();
+
+    if (!saved) return;
+
+    try {
+        const result = await api("/api/send/start", {
+            messages: messages
+        });
+
+        setStatus(
+            "senderStatus",
+            `Batch started. ${result.count} message(s) queued.`
+        );
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("senderStatus", error.message);
+    }
+}
+
+async function stopSender() {
+    try {
+        await api("/api/send/stop", {});
+
+        setStatus("senderStatus", "Stop requested.");
+
+        await refreshState();
+
+    } catch (error) {
+        setStatus("senderStatus", error.message);
+    }
+}
+
+
+// ==========================================
+// LIVE LOGS
+// ==========================================
+
+function renderLogs(logs) {
+    const container = $("liveLogs");
+
+    container.replaceChildren();
+
+    if (!logs || logs.length === 0) {
+        const empty = document.createElement("p");
+
+        empty.textContent = "Waiting for activity...";
+
+        container.appendChild(empty);
+
+        return;
+    }
+
+    logs.forEach(entry => {
+        const line = document.createElement("p");
+
+        line.textContent =
+            `[${entry.time || "--:--:--"}] ${entry.message || ""}`;
+
+        container.appendChild(line);
     });
 
-    status(
-      "rotationStatus",
-      `Rotation started. ${result.combinations} account/group combinations loaded.`
-    );
-
-    await refreshState();
-
-  } catch (err) {
-    status("rotationStatus", err.message);
-  }
+    container.scrollTop = container.scrollHeight;
 }
 
-async function stopRotation() {
-  try {
-    await api("/api/rotation/stop", {});
+async function clearLogs() {
+    try {
+        await api("/api/logs/clear", {});
 
-    status(
-      "rotationStatus",
-      "Rotation stop requested."
-    );
+        lastLogs = "";
 
-    await refreshState();
+        renderLogs([]);
 
-  } catch (err) {
-    status("rotationStatus", err.message);
-  }
+    } catch (error) {
+        console.error("Could not clear logs:", error);
+    }
 }
 
-async function approveRotation() {
-  try {
-    await api("/api/rotation/approve", {});
 
-    status(
-      "rotationStatus",
-      "Prepared batch approved. Moving to the next account/group."
-    );
+// ==========================================
+// DASHBOARD REFRESH
+// ==========================================
 
-    await refreshState();
+let initialized = false;
+let lastLogs = "";
+let refreshInProgress = false;
 
-  } catch (err) {
-    status("rotationStatus", err.message);
-  }
+async function refreshState() {
+    if (refreshInProgress) return;
+
+    refreshInProgress = true;
+
+    try {
+        const result = await api("/api/state");
+
+        if (!initialized) {
+            const config = await api("/api/config");
+
+            $("threadId").value = config.thread_id || "";
+            $("lockedName").value = config.locked_name || "";
+            $("interval").value = config.interval || 15;
+
+            const nameChanger = config.name_changer || {};
+
+            if ($("nameChangerNames")) {
+                $("nameChangerNames").value =
+                    (nameChanger.names || []).join("\n");
+
+                $("nameMinDelay").value =
+                    nameChanger.min_delay || 10;
+
+                $("nameMaxDelay").value =
+                    nameChanger.max_delay || 20;
+            }
+
+            const planner = config.planner || {};
+
+            $("messages").value =
+                (planner.messages || []).join("\n");
+
+            $("messageType").value =
+                planner.message_type || "sequential";
+
+            $("minDelay").value =
+                planner.min_delay || 6;
+
+            $("maxDelay").value =
+                planner.max_delay || 7;
+
+            showPreview(getMessages());
+            updateBatchPreview();
+
+            initialized = true;
+        }
+
+        setStatus(
+            "accountStatus",
+            result.account || "Not connected"
+        );
+
+        setStatus(
+            "monitorStatus",
+            result.monitor_running ? "ON" : "OFF"
+        );
+
+        setStatus(
+            "currentName",
+            result.current_name || "—"
+        );
+
+        setStatus(
+            "nameChangerStatus",
+            result.name_changer_running
+                ? "Name Changer is running."
+                : "Name Changer is stopped."
+        );
+
+        setStatus(
+            "senderStatus",
+            result.sender_running
+                ? "Batch sending in progress..."
+                : "Sender idle."
+        );
+
+        const logs = result.logs || [];
+        const signature = JSON.stringify(logs);
+
+        if (signature !== lastLogs) {
+            renderLogs(logs);
+            lastLogs = signature;
+        }
+
+    } catch (error) {
+        console.error("Dashboard refresh error:", error);
+
+    } finally {
+        refreshInProgress = false;
+    }
 }
 
-function renderRotation(data) {
-  rotationState = data || null;
 
-  if (!data) {
-    status("rotationStatus", "Rotation idle.");
-    status("rotationProgress", "No active rotation.");
-    status("rotationBatch", "No batch prepared.");
-    return;
-  }
+// ==========================================
+// EVENT LISTENERS
+// ==========================================
 
-  const active = data.active || {};
-  const running = Boolean(data.running);
-  const waiting = Boolean(data.waiting);
+function initializeDashboard() {
 
-  status(
-    "rotationStatus",
-    running
-      ? waiting
-        ? "Waiting for batch approval."
-        : "Switching account/group..."
-      : "Rotation idle."
-  );
+    $("loginBtn").addEventListener("click", login);
+    $("logoutBtn").addEventListener("click", logout);
 
-  if (active.account) {
-    status(
-      "rotationProgress",
-      [
-        `ACTIVE ACCOUNT: @${active.account}`,
-        `THREAD ID: ${active.thread_id}`,
-        `LOCKED NAME: ${active.locked_name}`,
-        `CYCLE: ${active.cycle}`,
-        `POSITION: ${active.position}/${active.total}`,
-        `PROGRESS: ${data.progress || "Running"}`
-      ].join("\n")
+    $("saveConfigBtn").addEventListener("click", saveConfig);
+    $("startBtn").addEventListener("click", startMonitor);
+    $("stopBtn").addEventListener("click", stopMonitor);
+
+    // Multiple group name changer
+    if ($("saveNameChangerBtn")) {
+        $("saveNameChangerBtn").addEventListener(
+            "click",
+            saveNameChangerConfig
+        );
+
+        $("startNameChangerBtn").addEventListener(
+            "click",
+            startNameChanger
+        );
+
+        $("stopNameChangerBtn").addEventListener(
+            "click",
+            stopNameChanger
+        );
+    }
+
+    $("savePlannerBtn").addEventListener("click", savePlanner);
+    $("previewBtn").addEventListener("click", previewMessages);
+    $("copyBtn").addEventListener("click", copyMessages);
+
+    $("sendBatchBtn").addEventListener("click", sendBatch);
+    $("stopSenderBtn").addEventListener("click", stopSender);
+
+    $("clearLogsBtn").addEventListener("click", clearLogs);
+
+    $("messages").addEventListener("input", () => {
+        showPreview(getMessages());
+        updateBatchPreview();
+    });
+
+    $("messageType").addEventListener(
+        "change",
+        previewMessages
     );
-  } else {
-    status(
-      "rotationProgress",
-      "No active account/group selected."
-    );
-  }
 
-  const messages = data.batch || [];
+    refreshState();
 
-  status(
-    "rotationBatch",
-    messages.length
-      ? messages.map((message, index) =>
-          `${index + 1}. ${message}`
-        ).join("\n")
-      : "No messages prepared for this configuration."
-  );
-
-  const approveButton = $("rotationApproveBtn");
-
-  if (approveButton) {
-    approveButton.disabled = !running || !waiting;
-  }
-
-  const startButton = $("rotationStartBtn");
-
-  if (startButton) {
-    startButton.disabled = running;
-  }
-
-  const stopButton = $("rotationStopBtn");
-
-  if (stopButton) {
-    stopButton.disabled = !running;
-  }
+    setInterval(refreshState, 2500);
 }
 
-// -------------------------------------
-// WRAP EXISTING REFRESH WITHOUT REMOVING IT
-// -------------------------------------
 
-const originalRefreshState = refreshState;
+// ==========================================
+// START APPLICATION
+// ==========================================
 
-refreshState = async function () {
-  await originalRefreshState();
-
-  try {
-    const result = await api("/api/state");
-    renderRotation(result.rotation);
-  } catch (err) {
-    console.error("Rotation refresh failed:", err);
-  }
-};
-
-// -------------------------------------
-// INITIALIZE ROTATION PANEL
-// -------------------------------------
-
-const originalInit = init;
-
-init = function () {
-  originalInit();
-  createRotationPanel();
-
-  // Load rotation state after the dashboard initializes.
-  refreshState();
-};
+document.addEventListener(
+    "DOMContentLoaded",
+    initializeDashboard
+);
