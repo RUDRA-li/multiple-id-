@@ -42,6 +42,11 @@ state = {
     "current_name": "—",
     "monitor_running": False,
     "sender_running": False,
+    "name_changer": {
+        "names": [],
+        "min_delay": 10,
+        "max_delay": 20
+    },
     "planner": {
         "messages": [],
         "message_type": "sequential",
@@ -159,6 +164,7 @@ def save_config():
             "thread_ids": state["thread_ids"],
             "locked_name": state["locked_name"],
             "interval": state["interval"],
+            "name_changer": state["name_changer"],
             "planner": state["planner"]
         }
 
@@ -193,6 +199,10 @@ def load_config():
 
             state["interval"] = int(
                 data.get("interval", 15)
+            )
+
+            state["name_changer"].update(
+                data.get("name_changer", {})
             )
 
             state["planner"].update(
@@ -372,130 +382,83 @@ def stop_sender():
         state["sender_running"] = False
 
 
+
 # =====================================
 # GROUP NAME MONITOR
 # =====================================
 
 def monitor_worker():
-    log("Multiple-session group monitor started.")
+    """Rotate the configured comma-separated names using one shared delay."""
+    log("Group Name Monitor started with the integrated name rotation.")
+    name_index = 0
+    changes = 0
 
     try:
         while not monitor_stop.is_set():
-
             session_clients = get_clients()
             groups = get_groups()
 
             with state_lock:
-                locked_name = state["locked_name"]
-                interval = max(
-                    5,
-                    min(300, int(state["interval"]))
-                )
+                configured = dict(state.get("name_changer", {}))
+                fallback_name = state.get("locked_name", "")
+
+            names = parse_list(configured.get("names", [])) or parse_list(fallback_name)
+            min_delay = int(configured.get("min_delay", 10))
+            max_delay = int(configured.get("max_delay", 20))
 
             if not session_clients:
                 log("Monitor stopped: No connected sessions.")
                 break
-
-            if not groups or not locked_name:
-                log("Configure group IDs and locked name.")
+            if not groups or not names:
+                log("Configure group IDs and at least one group name.")
                 break
 
-            # First group, then every session.
-            for group_index, thread_id in enumerate(
-                groups, start=1
-            ):
+            new_name = names[name_index % len(names)]
+            name_index += 1
+            log(f"Applying name {name_index}/{len(names)}: '{new_name}'")
 
+            # Group-first, then every connected session, preserving the
+            # existing rotation order while applying the same name everywhere.
+            for group_index, thread_id in enumerate(groups, start=1):
                 if monitor_stop.is_set():
                     break
-
-                log(
-                    f"Checking group {group_index}/"
-                    f"{len(groups)}: {thread_id}"
-                )
-
-                for session_index, cl in enumerate(
-                    session_clients, start=1
-                ):
-
+                for session_index, cl in enumerate(session_clients, start=1):
                     if monitor_stop.is_set():
                         break
-
                     try:
-                        log(
-                            f"Group {group_index}: "
-                            f"Session {session_index}/"
-                            f"{len(session_clients)} checking."
-                        )
-
                         with client_lock:
-                            thread_info = cl.direct_thread(
-                                thread_id
-                            )
-
-                        current = (
-                            getattr(
-                                thread_info,
-                                "thread_title",
-                                None
-                            ) or ""
-                        )
-
-                        with state_lock:
-                            state["current_name"] = (
-                                current or "—"
-                            )
-
-                        if current != locked_name:
-
-                            log(
-                                f"Group {thread_id}: "
-                                f"Title changed: {current}"
-                            )
-
-                            with client_lock:
-                                cl.direct_thread_update_title(
-                                    thread_id,
-                                    locked_name
+                            thread_info = cl.direct_thread(thread_id)
+                            current = getattr(thread_info, "thread_title", None) or ""
+                            if current != new_name:
+                                cl.direct_thread_update_title(thread_id, new_name)
+                                changes += 1
+                                log(
+                                    f"Group {group_index} | Session {session_index}: "
+                                    f"name changed to '{new_name}'. Updates: {changes}"
                                 )
-
-                            log(
-                                f"Group {thread_id}: "
-                                f"Title restored by session "
-                                f"{session_index}."
-                            )
-
-                        else:
-                            log(
-                                f"Group {thread_id}: "
-                                f"Title already correct "
-                                f"using session {session_index}."
-                            )
-
+                            else:
+                                log(
+                                    f"Group {group_index} | Session {session_index}: "
+                                    f"name already matches '{new_name}'."
+                                )
+                        with state_lock:
+                            state["current_name"] = new_name
                     except Exception as exc:
-                        log(
-                            f"Group {thread_id}, "
-                            f"session {session_index} error: {exc}"
-                        )
-
-                    # Small gap between sessions.
-                    if monitor_stop.wait(1):
-                        break
+                        log(f"Group {thread_id} | Session {session_index} error: {exc}")
 
             if monitor_stop.is_set():
                 break
 
-            log(
-                f"All groups and sessions checked. "
-                f"Next check in {interval} seconds."
-            )
+            delay = random.randint(min_delay, max_delay)
+            log(f"Next name in {delay} seconds (shared delay range {min_delay}-{max_delay}s).")
+            if monitor_stop.wait(delay):
+                break
 
-            monitor_stop.wait(interval)
-
+        log(f"Group Name Monitor finished. Total name updates: {changes}")
     finally:
         with state_lock:
             state["monitor_running"] = False
-
-        log("Group monitor stopped.")
+        log("Group Name Monitor stopped.")
 
 
 # =====================================
@@ -724,6 +687,7 @@ def api_get_config():
             "thread_ids": state["thread_ids"],
             "locked_name": state["locked_name"],
             "interval": state["interval"],
+            "name_changer": state["name_changer"],
             "planner": state["planner"]
         })
 
@@ -745,15 +709,24 @@ def api_save_config():
             or data.get("thread_id", "")
         )
 
-        locked_name = str(
-            data.get("locked_name", "")
-        ).strip()
+        locked_name = str(data.get("locked_name", "")).strip()
+        names = parse_list(locked_name)
+        min_delay = int(data.get("min_delay", 10))
+        max_delay = int(data.get("max_delay", 20))
+
+        if not names:
+            raise ValueError("Enter at least one group name, separated by commas.")
+        if len(names) > 100 or any(len(name) > 80 for name in names):
+            raise ValueError("Maximum 100 names are allowed; each name must be 80 characters or fewer.")
+        if not 1 <= min_delay <= max_delay <= 3600:
+            raise ValueError("Delay must be 1–3600 seconds, and minimum cannot exceed maximum.")
 
         with state_lock:
             state["thread_ids"] = groups
             state["thread_id"] = ",".join(groups)
             state["locked_name"] = locked_name
             state["interval"] = interval
+            state["name_changer"] = {"names": names, "min_delay": min_delay, "max_delay": max_delay}
 
         save_config()
 
@@ -957,12 +930,12 @@ def api_start():
     groups = get_groups()
 
     with state_lock:
-        locked_name = state["locked_name"]
+        names = parse_list(state.get("name_changer", {}).get("names", [])) or parse_list(state["locked_name"])
 
-    if not groups or not locked_name:
+    if not groups or not names:
         return jsonify({
             "ok": False,
-            "error": "Save group IDs and locked name first."
+            "error": "Save group IDs and at least one comma-separated group name first."
         }), 400
 
     with monitor_lock:
