@@ -1,16 +1,20 @@
 services:
   - type: web
-    name: group-locker
+    name: insta-bot
     runtime: python
+    plan: free
+
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn --workers 1 --threads 8 --timeout 120 app:app
-    plan: starter
-    disk:
-      name: group-locker-data
-      mountPath: /opt/render/project/src/data
-      sizeGB: 1
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120
+
+    healthCheckPath: /health
+
     envVars:
-      - key: CONFIG_FILE
-        value: /opt/render/project/src/data/config.json
-      - key: SESSION_FILE
-        value: /opt/render/project/src/data/session.json
+      - key: PYTHON_VERSION
+        value: 3.11.11
+
+      - key: SECRET_KEY
+        generateValue: true
+
+      - key: PYTHONUNBUFFERED
+        value: "1"
