@@ -8,13 +8,11 @@ import time
 
 from pathlib import Path
 from datetime import datetime
-from http.cookies import SimpleCookie
-
 from flask import Flask, render_template, request, jsonify
 from instagrapi import Client
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
 
 DATA_FILE = Path(os.environ.get("CONFIG_FILE", "config.json"))
 SESSION_FILE = Path(os.environ.get("SESSION_FILE", "session.json"))
@@ -24,8 +22,12 @@ client_lock = threading.RLock()
 monitor_lock = threading.Lock()
 sender_lock = threading.Lock()
 
+# All logged-in Instagram sessions
 clients = []
 client = None
+
+monitor_thread = None
+sender_thread = None
 
 monitor_stop = threading.Event()
 sender_stop = threading.Event()
@@ -151,15 +153,8 @@ def save_sessions():
     with client_lock:
         session_ids = list(saved_session_ids)
 
-    atomic_save_file(
-        SESSION_FILE,
-        {"session_ids": session_ids}
-    )
-
-    log(
-        f"Saved {len(session_ids)} session ID(s) "
-        f"to {SESSION_FILE.name}."
-    )
+    atomic_save_file(SESSION_FILE, {"session_ids": session_ids})
+    log(f"Saved {len(session_ids)} session ID(s) to {SESSION_FILE.name}.")
 
 
 def save_config():
@@ -187,22 +182,16 @@ def load_config():
         return
 
     try:
-        data = json.loads(
-            DATA_FILE.read_text(encoding="utf-8")
-        )
+        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
 
         with state_lock:
             groups = data.get("thread_ids", [])
 
             if not groups:
-                groups = parse_list(
-                    data.get("thread_id", "")
-                )
+                groups = parse_list(data.get("thread_id", ""))
 
             state["thread_ids"] = parse_list(groups)
-            state["thread_id"] = ",".join(
-                state["thread_ids"]
-            )
+            state["thread_id"] = ",".join(state["thread_ids"])
 
             state["locked_name"] = str(
                 data.get("locked_name", "")
@@ -223,155 +212,59 @@ def load_config():
         log("Saved configuration loaded.")
 
     except Exception as exc:
-        logging.exception(
-            "Config load failed: %s",
-            exc
-        )
+        logging.exception("Config load failed: %s", exc)
 
 
 def load_sessions():
-    """Load saved session IDs from session.json."""
+    """Load saved session IDs from session.json.
 
+    Migrate session IDs from older config.json files once, if needed.
+    """
     session_ids = []
 
     if SESSION_FILE.exists():
         try:
-            data = json.loads(
-                SESSION_FILE.read_text(encoding="utf-8")
-            )
-
+            data = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
             if isinstance(data, list):
                 session_ids = parse_list(data)
-
             elif isinstance(data, dict):
-                session_ids = parse_list(
-                    data.get("session_ids", [])
-                )
-
+                session_ids = parse_list(data.get("session_ids", []))
         except Exception as exc:
-            logging.exception(
-                "Session file load failed: %s",
-                exc
-            )
+            logging.exception("Session file load failed: %s", exc)
 
     elif DATA_FILE.exists():
+        # Backward compatibility with the previous version that stored
+        # session IDs inside config.json.
         try:
-            old_data = json.loads(
-                DATA_FILE.read_text(encoding="utf-8")
-            )
-
-            session_ids = parse_list(
-                old_data.get("session_ids", [])
-            )
-
+            old_data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+            session_ids = parse_list(old_data.get("session_ids", []))
             if session_ids:
-                atomic_save_file(
-                    SESSION_FILE,
-                    {"session_ids": session_ids}
-                )
-
-                log(
-                    "Migrated saved sessions from "
-                    "config.json to session.json."
-                )
-
+                atomic_save_file(SESSION_FILE, {"session_ids": session_ids})
+                log("Migrated saved sessions from config.json to session.json.")
         except Exception as exc:
-            logging.exception(
-                "Legacy session migration failed: %s",
-                exc
-            )
+            logging.exception("Legacy session migration failed: %s", exc)
 
     with client_lock:
         saved_session_ids.clear()
         saved_session_ids.extend(session_ids)
 
     if session_ids:
-        log(
-            f"Loaded {len(session_ids)} saved session ID(s) "
-            f"from {SESSION_FILE.name}."
-        )
+        log(f"Loaded {len(session_ids)} saved session ID(s) from {SESSION_FILE.name}.")
 
 
 # =====================================
-# SESSION MANAGEMENT - IMPROVED
+# SESSION MANAGEMENT
 # =====================================
-
-def extract_session_id(value):
-    """
-    Accept:
-    1. Raw sessionid value
-    2. sessionid=VALUE
-    3. Full browser Cookie header
-    """
-
-    raw = str(value or "").strip()
-
-    if not raw:
-        raise ValueError("Session ID is empty.")
-
-    if raw.lower().startswith("cookie:"):
-        raw = raw.split(":", 1)[1].strip()
-
-    if "sessionid=" in raw.lower():
-        cookie = SimpleCookie()
-
-        try:
-            cookie.load(raw)
-        except Exception:
-            pass
-
-        if "sessionid" in cookie:
-            raw = cookie["sessionid"].value
-        else:
-            for item in raw.split(";"):
-                item = item.strip()
-
-                if item.lower().startswith("sessionid="):
-                    raw = item.split("=", 1)[1].strip()
-                    break
-
-    raw = raw.strip().strip('"').strip("'")
-
-    if not raw:
-        raise ValueError(
-            "Could not extract sessionid from input."
-        )
-
-    if ";" in raw or raw.lower().startswith("sessionid="):
-        raise ValueError(
-            "Invalid session format. "
-            "Please provide the sessionid cookie."
-        )
-
-    return raw
-
 
 def connect_session(session_id):
-    """
-    Connect and verify an Instagram session.
-    """
-
-    clean_session_id = extract_session_id(session_id)
-
     cl = Client()
-
-    cl.login_by_sessionid(clean_session_id)
-
-    account = cl.account_info()
-
-    username = getattr(account, "username", None)
-
-    if not username:
-        raise RuntimeError(
-            "Instagram did not return an authenticated username."
-        )
-
-    cl.username = username
-
+    cl.login_by_sessionid(session_id)
     return cl
 
 
 def restore_sessions():
+    """Reconnect saved sessions after server restart."""
+
     global client
 
     with client_lock:
@@ -380,41 +273,29 @@ def restore_sessions():
     if not ids:
         return
 
-    log(
-        f"Restoring {len(ids)} saved session(s)."
-    )
+    log(f"Restoring {len(ids)} saved session(s).")
 
     restored = []
 
     for index, session_id in enumerate(ids, start=1):
         try:
             cl = connect_session(session_id)
-
             restored.append(cl)
 
             log(
-                f"Session {index} restored successfully: "
-                f"@{cl.username}"
+                f"Session {index} restored: "
+                f"@{cl.username or 'Connected'}"
             )
 
         except Exception as exc:
-            log(
-                f"Session {index} restore failed "
-                f"({type(exc).__name__}): {exc}"
-            )
+            log(f"Session {index} restore failed: {exc}")
 
     with client_lock:
         clients.clear()
         clients.extend(restored)
-
         client = clients[0] if clients else None
 
     refresh_accounts()
-
-    log(
-        f"Session restoration complete: "
-        f"{len(restored)}/{len(ids)} connected."
-    )
 
 
 def login_sessions(session_ids):
@@ -424,551 +305,268 @@ def login_sessions(session_ids):
     successful_sessions = []
     errors = []
 
-    for index, session_id in enumerate(
-        session_ids,
-        start=1
-    ):
+    for index, session_id in enumerate(session_ids, start=1):
         try:
-            clean_session_id = extract_session_id(
-                session_id
-            )
-
-            cl = connect_session(clean_session_id)
-
+            cl = connect_session(session_id)
             connected.append(cl)
-            successful_sessions.append(
-                clean_session_id
-            )
+            successful_sessions.append(session_id)
 
             log(
-                f"Session {index} connected and verified: "
-                f"@{cl.username}"
+                f"Session {index} connected: "
+                f"@{cl.username or 'Connected'}"
             )
 
         except Exception as exc:
-            error_message = (
-                f"{type(exc).__name__}: {str(exc)}"
-            )
-
             errors.append({
                 "session": index,
-                "error": error_message
+                "error": str(exc)
             })
 
-            log(
-                f"Session {index} login failed: "
-                f"{error_message}"
-            )
+            log(f"Session {index} login failed: {exc}")
 
     if not connected:
-        log(
-            "Login failed: No session could be connected."
-        )
-
         return False, errors
 
     with client_lock:
         clients.clear()
         clients.extend(connected)
-
         client = clients[0]
 
+        # Keep only session IDs that successfully connected.
         saved_session_ids.clear()
         saved_session_ids.extend(successful_sessions)
 
     refresh_accounts()
     save_sessions()
 
-    log(
-        f"Login completed: {len(connected)} of "
-        f"{len(session_ids)} session(s) connected."
-    )
-
     return True, errors
 
-# =====================================
-# GROUP-BY-GROUP ORCHESTRATOR
-# =====================================
 
-orchestrator_thread = None
-orchestrator_lock = threading.Lock()
-
+# =====================================
+# STOP CONTROLS
+# =====================================
 
 def stop_monitor():
-    """Stop only name changing."""
+    global monitor_thread
+
+    monitor_stop.set()
+
+    thread = monitor_thread
+
+    if (
+        thread
+        and thread.is_alive()
+        and thread is not threading.current_thread()
+    ):
+        thread.join(timeout=3)
+
     with state_lock:
         state["monitor_running"] = False
 
 
 def stop_sender():
-    """Stop only message sending."""
+    global sender_thread
+
+    sender_stop.set()
+
+    thread = sender_thread
+
+    if (
+        thread
+        and thread.is_alive()
+        and thread is not threading.current_thread()
+    ):
+        thread.join(timeout=3)
+
     with state_lock:
         state["sender_running"] = False
 
 
-def feature_running(feature):
-    with state_lock:
-        return bool(state.get(feature, False))
 
+# =====================================
+# GROUP NAME MONITOR
+# =====================================
 
-def wait_for_feature(feature, seconds):
-    """
-    Interruptible delay.
-    Stopping one feature does not stop the other.
-    """
-
-    end_time = time.monotonic() + max(0, seconds)
-
-    while time.monotonic() < end_time:
-        if not feature_running(feature):
-            return False
-
-        remaining = end_time - time.monotonic()
-
-        time.sleep(
-            min(0.25, max(0, remaining))
-        )
-
-    return feature_running(feature)
-
-
-def ensure_orchestrator():
-    """Start one shared worker."""
-    global orchestrator_thread
-
-    with orchestrator_lock:
-        if (
-            orchestrator_thread
-            and orchestrator_thread.is_alive()
-        ):
-            return
-
-        orchestrator_thread = threading.Thread(
-            target=orchestrator_worker,
-            daemon=True,
-            name="group-locker-orchestrator"
-        )
-
-        orchestrator_thread.start()
-
-
-def orchestrator_worker():
-    global orchestrator_thread
-
-    sent = 0
-    name_updates = 0
-    cycle = 0
+def monitor_worker():
+    """Rotate the configured comma-separated names using one shared delay."""
+    log("Group Name Monitor started with the integrated name rotation.")
     name_index = 0
-
-    log("Group sequence worker started.")
+    changes = 0
 
     try:
-        while True:
+        while not monitor_stop.is_set():
+            session_clients = get_clients()
+            groups = get_groups()
 
             with state_lock:
-                sender_active = bool(
-                    state["sender_running"]
-                )
+                configured = dict(state.get("name_changer", {}))
+                fallback_name = state.get("locked_name", "")
 
-                monitor_active = bool(
-                    state["monitor_running"]
-                )
+            names = parse_list(configured.get("names", [])) or parse_list(fallback_name)
+            min_delay = int(configured.get("min_delay", 10))
+            max_delay = int(configured.get("max_delay", 20))
 
-                planner = dict(state["planner"])
-                name_config = dict(state["name_changer"])
-                fallback_name = state["locked_name"]
-
-            if not sender_active and not monitor_active:
+            if not session_clients:
+                log("Monitor stopped: No connected sessions.")
+                break
+            if not groups or not names:
+                log("Configure group IDs and at least one group name.")
                 break
 
-            try:
-                session_clients = get_clients()
-                groups = get_groups()
+            new_name = names[name_index % len(names)]
+            name_index += 1
+            log(f"Applying name {name_index}/{len(names)}: '{new_name}'")
 
-                names = (
-                    parse_list(
-                        name_config.get("names", [])
-                    )
-                    or parse_list(fallback_name)
-                )
+            # Group-first, then every connected session, preserving the
+            # existing rotation order while applying the same name everywhere.
+            for group_index, thread_id in enumerate(groups, start=1):
+                if monitor_stop.is_set():
+                    break
+                for session_index, cl in enumerate(session_clients, start=1):
+                    if monitor_stop.is_set():
+                        break
+                    try:
+                        with client_lock:
+                            thread_info = cl.direct_thread(thread_id)
+                            current = getattr(thread_info, "thread_title", None) or ""
+                            if current != new_name:
+                                cl.direct_thread_update_title(thread_id, new_name)
+                                changes += 1
+                                log(
+                                    f"Group {group_index} | Session {session_index}: "
+                                    f"name changed to '{new_name}'. Updates: {changes}"
+                                )
+                            else:
+                                log(
+                                    f"Group {group_index} | Session {session_index}: "
+                                    f"name already matches '{new_name}'."
+                                )
+                        with state_lock:
+                            state["current_name"] = new_name
+                    except Exception as exc:
+                        log(f"Group {thread_id} | Session {session_index} error: {exc}")
 
-                if not session_clients:
-                    log("Waiting for connected sessions...")
-                    time.sleep(3)
-                    continue
+            if monitor_stop.is_set():
+                break
 
-                if not groups:
-                    log("Waiting for configured groups...")
-                    time.sleep(3)
-                    continue
+            delay = random.randint(min_delay, max_delay)
+            log(f"Next name in {delay} seconds (shared delay range {min_delay}-{max_delay}s).")
+            if monitor_stop.wait(delay):
+                break
 
-                if (
-                    sender_active
-                    and not planner.get("messages")
-                ):
-                    log(
-                        "Message sending paused: "
-                        "no saved messages."
-                    )
+        log(f"Group Name Monitor finished. Total name updates: {changes}")
+    finally:
+        with state_lock:
+            state["monitor_running"] = False
+        log("Group Name Monitor stopped.")
 
-                    with state_lock:
-                        state["sender_running"] = False
 
-                    continue
+# =====================================
+# REPEATED MESSAGE SENDER
+# =====================================
 
-                if monitor_active and not names:
-                    log(
-                        "Name changing paused: "
-                        "no configured names."
-                    )
+def sender_worker(
+    messages,
+    mode,
+    min_delay,
+    max_delay,
+    thread_ids
+):
+    sent = 0
+    cycle = 0
 
-                    with state_lock:
-                        state["monitor_running"] = False
+    log(
+        f"Sender started: {len(messages)} messages, "
+        f"{len(thread_ids)} group(s)."
+    )
 
-                    continue
+    try:
+        while not sender_stop.is_set():
+            session_clients = get_clients()
 
-                cycle += 1
+            if not session_clients:
+                log("Sender stopped: No connected sessions.")
+                break
 
-                message_min = int(
-                    planner.get("min_delay", 6)
-                )
+            cycle += 1
+            log(f"Starting message cycle #{cycle}")
 
-                message_max = int(
-                    planner.get("max_delay", 7)
-                )
-
-                name_min = int(
-                    name_config.get("min_delay", 10)
-                )
-
-                name_max = int(
-                    name_config.get("max_delay", 20)
-                )
-
-                cycle_name = (
-                    names[name_index % len(names)]
-                    if monitor_active and names
-                    else None
-                )
+            # Group-first rotation:
+            # Group 1 -> Session 1 -> Session 2 -> Group 2 -> ...
+            for group_index, thread_id in enumerate(
+                thread_ids, start=1
+            ):
+                if sender_stop.is_set():
+                    break
 
                 log(
-                    f"Starting group-by-group cycle #{cycle}."
+                    f"Switching to Group "
+                    f"{group_index}/{len(thread_ids)}: {thread_id}"
                 )
 
-                for group_index, thread_id in enumerate(
-                    groups,
-                    start=1
+                for session_index, cl in enumerate(
+                    session_clients, start=1
                 ):
-
-                    with state_lock:
-                        sender_active = bool(
-                            state["sender_running"]
-                        )
-
-                        monitor_active = bool(
-                            state["monitor_running"]
-                        )
-
-                        planner = dict(state["planner"])
-
-                    if not sender_active and not monitor_active:
+                    if sender_stop.is_set():
                         break
 
+                    username = cl.username or f"Session {session_index}"
                     log(
-                        f"Switching to Group "
-                        f"{group_index}/{len(groups)}: "
-                        f"{thread_id}"
+                        f"Using Session {session_index}/"
+                        f"{len(session_clients)} (@{username}) "
+                        f"for Group {group_index}."
                     )
 
-                    # ---------------------------------
-                    # 1. MESSAGE SENDER
-                    # ---------------------------------
+                    queue = list(messages)
+                    if mode == "random":
+                        random.shuffle(queue)
 
-                    if sender_active:
+                    for message_index, message in enumerate(
+                        queue, start=1
+                    ):
+                        if sender_stop.is_set():
+                            break
 
-                        for session_index, cl in enumerate(
-                            session_clients,
-                            start=1
-                        ):
-
-                            if not feature_running(
-                                "sender_running"
-                            ):
-                                break
-
-                            with state_lock:
-                                current_planner = dict(
-                                    state["planner"]
+                        try:
+                            with client_lock:
+                                cl.direct_send(
+                                    message,
+                                    thread_ids=[thread_id]
                                 )
 
-                            messages = list(
-                                current_planner.get(
-                                    "messages", []
-                                )
-                            )
-
-                            if (
-                                current_planner.get(
-                                    "message_type"
-                                ) == "random"
-                            ):
-                                random.shuffle(messages)
-
-                            username = (
-                                cl.username
-                                or f"Session {session_index}"
-                            )
-
+                            sent += 1
                             log(
                                 f"Group {group_index} | "
-                                f"Session {session_index}/"
-                                f"{len(session_clients)} "
-                                f"(@{username})"
+                                f"Session {session_index} | "
+                                f"Message {message_index}/{len(queue)} sent. "
+                                f"Total: {sent}"
                             )
 
-                            for message_index, message in enumerate(
-                                messages,
-                                start=1
-                            ):
-
-                                if not feature_running(
-                                    "sender_running"
-                                ):
-                                    break
-
-                                try:
-                                    with client_lock:
-                                        cl.direct_send(
-                                            message,
-                                            thread_ids=[thread_id]
-                                        )
-
-                                    sent += 1
-
-                                    log(
-                                        f"Group {group_index} | "
-                                        f"Session {session_index} | "
-                                        f"Message {message_index}/"
-                                        f"{len(messages)} sent. "
-                                        f"Total: {sent}"
-                                    )
-
-                                except Exception as exc:
-                                    log(
-                                        f"Send failed | "
-                                        f"Group {thread_id} | "
-                                        f"Session {session_index}: "
-                                        f"{exc}"
-                                    )
-
-                                if feature_running(
-                                    "sender_running"
-                                ):
-
-                                    with state_lock:
-                                        current_planner = dict(
-                                            state["planner"]
-                                        )
-
-                                    dmin = int(
-                                        current_planner.get(
-                                            "min_delay",
-                                            message_min
-                                        )
-                                    )
-
-                                    dmax = int(
-                                        current_planner.get(
-                                            "max_delay",
-                                            message_max
-                                        )
-                                    )
-
-                                    delay = random.randint(
-                                        dmin,
-                                        dmax
-                                    )
-
-                                    log(
-                                        f"Message delay: {delay}s "
-                                        f"(range {dmin}-{dmax}s)."
-                                    )
-
-                                    wait_for_feature(
-                                        "sender_running",
-                                        delay
-                                    )
-
-                    # ---------------------------------
-                    # 2. NAME CHANGER
-                    # ---------------------------------
-
-                    if feature_running("monitor_running"):
-
-                        with state_lock:
-                            current_name_config = dict(
-                                state["name_changer"]
+                        except Exception as exc:
+                            log(
+                                f"Send failed | Group {thread_id} | "
+                                f"Session {session_index}: {exc}"
                             )
+                            # Keep processing with the next message/session.
+                            continue
 
-                            current_fallback = (
-                                state["locked_name"]
-                            )
-
-                        current_names = (
-                            parse_list(
-                                current_name_config.get(
-                                    "names", []
-                                )
-                            )
-                            or parse_list(current_fallback)
+                        delay = random.randint(
+                            min_delay,
+                            max_delay
                         )
+                        log(f"Waiting {delay} seconds.")
 
-                        if current_names:
+                        if sender_stop.wait(delay):
+                            break
 
-                            chosen_name = (
-                                cycle_name
-                                or current_names[
-                                    name_index % len(current_names)
-                                ]
-                            )
+            if sender_stop.is_set():
+                break
 
-                            if feature_running(
-                                "monitor_running"
-                            ):
-
-                                try:
-                                    with client_lock:
-                                        thread_info = (
-                                            session_clients[0].direct_thread(
-                                                thread_id
-                                            )
-                                        )
-
-                                        current_title = (
-                                            getattr(
-                                                thread_info,
-                                                "thread_title",
-                                                None
-                                            ) or ""
-                                        )
-
-                                        if (
-                                            current_title
-                                            != chosen_name
-                                        ):
-
-                                            session_clients[0].direct_thread_update_title(
-                                                thread_id,
-                                                chosen_name
-                                            )
-
-                                            name_updates += 1
-
-                                            log(
-                                                f"Group {group_index} | "
-                                                f"Name changed to "
-                                                f"'{chosen_name}'. "
-                                                f"Total updates: "
-                                                f"{name_updates}"
-                                            )
-
-                                        else:
-                                            log(
-                                                f"Group {group_index} | "
-                                                f"Name already matches "
-                                                f"'{chosen_name}'."
-                                            )
-
-                                    with state_lock:
-                                        state["current_name"] = (
-                                            chosen_name
-                                        )
-
-                                except Exception as exc:
-                                    log(
-                                        f"Name change failed | "
-                                        f"Group {thread_id}: {exc}"
-                                    )
-
-                            if feature_running(
-                                "monitor_running"
-                            ):
-
-                                with state_lock:
-                                    current_name_config = dict(
-                                        state["name_changer"]
-                                    )
-
-                                dmin = int(
-                                    current_name_config.get(
-                                        "min_delay",
-                                        name_min
-                                    )
-                                )
-
-                                dmax = int(
-                                    current_name_config.get(
-                                        "max_delay",
-                                        name_max
-                                    )
-                                )
-
-                                delay = random.randint(
-                                    dmin,
-                                    dmax
-                                )
-
-                                log(
-                                    f"Name-change delay: {delay}s "
-                                    f"(range {dmin}-{dmax}s)."
-                                )
-
-                                wait_for_feature(
-                                    "monitor_running",
-                                    delay
-                                )
-
-                if feature_running("monitor_running") and names:
-                    name_index = (
-                        name_index + 1
-                    ) % len(names)
-
-            except Exception as exc:
-                log(
-                    f"Sequence cycle error: {exc}"
-                )
-
-                time.sleep(1)
-
-    except Exception as exc:
-        log(
-            f"Orchestrator worker error: {exc}"
-        )
+        log(f"Sender finished. Total sent: {sent}")
 
     finally:
-        log(
-            f"Group sequence worker finished. "
-            f"Messages sent: {sent}; "
-            f"name updates: {name_updates}."
-        )
-
-        with orchestrator_lock:
-            orchestrator_thread = None
-
-            with state_lock:
-                still_active = (
-                    state["sender_running"]
-                    or state["monitor_running"]
-                )
-
-            if still_active:
-                orchestrator_thread = threading.Thread(
-                    target=orchestrator_worker,
-                    daemon=True,
-                    name="group-locker-orchestrator"
-                )
-
-                orchestrator_thread.start()
+        with state_lock:
+            state["sender_running"] = False
 
 
 # =====================================
@@ -993,6 +591,7 @@ def health():
 def api_login():
     data = request.get_json(silent=True) or {}
 
+    # Supports old single-session format and new multi-session format.
     session_ids = parse_list(
         data.get("sessionids")
         or data.get("session_ids")
@@ -1021,9 +620,7 @@ def api_login():
 
     return jsonify({
         "ok": True,
-        "account": (
-            accounts[0] if accounts else "Connected"
-        ),
+        "account": accounts[0] if accounts else "Connected",
         "accounts": accounts,
         "connected": len(accounts),
         "session_errors": errors
@@ -1067,12 +664,14 @@ def api_logout():
 
     refresh_accounts()
 
+    # Saved session IDs are deliberately retained.
     log("Logged out. Saved sessions retained.")
 
     return jsonify({
         "ok": True,
         "saved_sessions": len(saved_session_ids)
     })
+
 
 # =====================================
 # CONFIG
@@ -1098,9 +697,7 @@ def api_save_config():
     data = request.get_json(silent=True) or {}
 
     try:
-        interval = int(
-            data.get("interval", 15)
-        )
+        interval = int(data.get("interval", 15))
 
         if not 1 <= interval <= 300:
             raise ValueError(
@@ -1112,52 +709,24 @@ def api_save_config():
             or data.get("thread_id", "")
         )
 
-        locked_name = str(
-            data.get("locked_name", "")
-        ).strip()
-
+        locked_name = str(data.get("locked_name", "")).strip()
         names = parse_list(locked_name)
-
-        min_delay = int(
-            data.get("min_delay", 10)
-        )
-
-        max_delay = int(
-            data.get("max_delay", 20)
-        )
+        min_delay = int(data.get("min_delay", 10))
+        max_delay = int(data.get("max_delay", 20))
 
         if not names:
-            raise ValueError(
-                "Enter at least one group name, "
-                "separated by commas."
-            )
-
-        if (
-            len(names) > 100
-            or any(len(name) > 80 for name in names)
-        ):
-            raise ValueError(
-                "Maximum 100 names are allowed; "
-                "each name must be 80 characters or fewer."
-            )
-
+            raise ValueError("Enter at least one group name, separated by commas.")
+        if len(names) > 100 or any(len(name) > 80 for name in names):
+            raise ValueError("Maximum 100 names are allowed; each name must be 80 characters or fewer.")
         if not 1 <= min_delay <= max_delay <= 3600:
-            raise ValueError(
-                "Delay must be 1–3600 seconds, "
-                "and minimum cannot exceed maximum."
-            )
+            raise ValueError("Delay must be 1–3600 seconds, and minimum cannot exceed maximum.")
 
         with state_lock:
             state["thread_ids"] = groups
             state["thread_id"] = ",".join(groups)
             state["locked_name"] = locked_name
             state["interval"] = interval
-
-            state["name_changer"] = {
-                "names": names,
-                "min_delay": min_delay,
-                "max_delay": max_delay
-            }
+            state["name_changer"] = {"names": names, "min_delay": min_delay, "max_delay": max_delay}
 
         save_config()
 
@@ -1201,10 +770,7 @@ def api_save_planner():
             if line.strip()
         ]
 
-    mode = data.get(
-        "message_type",
-        "sequential"
-    )
+    mode = data.get("message_type", "sequential")
 
     if mode not in ("random", "sequential"):
         return jsonify({
@@ -1213,13 +779,8 @@ def api_save_planner():
         }), 400
 
     try:
-        min_delay = int(
-            data.get("min_delay", 6)
-        )
-
-        max_delay = int(
-            data.get("max_delay", 7)
-        )
+        min_delay = int(data.get("min_delay", 6))
+        max_delay = int(data.get("max_delay", 7))
 
         if not 1 <= min_delay <= max_delay <= 3600:
             raise ValueError(
@@ -1258,6 +819,8 @@ def api_save_planner():
 
 @app.post("/api/send/start")
 def api_send_start():
+    global sender_thread
+
     data = request.get_json(silent=True) or {}
 
     supplied = data.get("messages")
@@ -1300,36 +863,36 @@ def api_send_start():
             "error": "There are no messages."
         }), 400
 
-    mode = planner.get(
-        "message_type",
-        "sequential"
-    )
+    mode = planner.get("message_type", "sequential")
+    min_delay = int(planner.get("min_delay", 6))
+    max_delay = int(planner.get("max_delay", 7))
 
-    min_delay = int(
-        planner.get("min_delay", 6)
-    )
+    with sender_lock:
 
-    max_delay = int(
-        planner.get("max_delay", 7)
-    )
-
-    with state_lock:
-        if state["sender_running"]:
+        if sender_thread and sender_thread.is_alive():
             return jsonify({
                 "ok": False,
                 "error": "Sender is already running."
             }), 409
 
-        state["planner"] = {
-            "messages": messages,
-            "message_type": mode,
-            "min_delay": min_delay,
-            "max_delay": max_delay
-        }
+        sender_stop.clear()
 
-        state["sender_running"] = True
+        with state_lock:
+            state["sender_running"] = True
 
-    ensure_orchestrator()
+        sender_thread = threading.Thread(
+            target=sender_worker,
+            args=(
+                messages,
+                mode,
+                min_delay,
+                max_delay,
+                groups
+            ),
+            daemon=True
+        )
+
+        sender_thread.start()
 
     return jsonify({
         "ok": True,
@@ -1345,7 +908,6 @@ def api_send_start():
 @app.post("/api/send/stop")
 def api_send_stop():
     stop_sender()
-
     log("Sender stop requested.")
 
     return jsonify({"ok": True})
@@ -1357,6 +919,8 @@ def api_send_stop():
 
 @app.post("/api/start")
 def api_start():
+    global monitor_thread
+
     if not get_clients():
         return jsonify({
             "ok": False,
@@ -1366,34 +930,33 @@ def api_start():
     groups = get_groups()
 
     with state_lock:
-        names = (
-            parse_list(
-                state.get(
-                    "name_changer", {}
-                ).get("names", [])
-            )
-            or parse_list(state["locked_name"])
-        )
+        names = parse_list(state.get("name_changer", {}).get("names", [])) or parse_list(state["locked_name"])
 
     if not groups or not names:
         return jsonify({
             "ok": False,
-            "error": (
-                "Save group IDs and at least one "
-                "comma-separated group name first."
-            )
+            "error": "Save group IDs and at least one comma-separated group name first."
         }), 400
 
-    with state_lock:
-        if state["monitor_running"]:
+    with monitor_lock:
+
+        if monitor_thread and monitor_thread.is_alive():
             return jsonify({
                 "ok": False,
                 "error": "Monitor already running."
             }), 409
 
-        state["monitor_running"] = True
+        monitor_stop.clear()
 
-    ensure_orchestrator()
+        with state_lock:
+            state["monitor_running"] = True
+
+        monitor_thread = threading.Thread(
+            target=monitor_worker,
+            daemon=True
+        )
+
+        monitor_thread.start()
 
     return jsonify({
         "ok": True,
@@ -1409,9 +972,6 @@ def api_start():
 @app.post("/api/stop")
 def api_stop():
     stop_monitor()
-
-    log("Monitor stop requested.")
-
     return jsonify({"ok": True})
 
 
